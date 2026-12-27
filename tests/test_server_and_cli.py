@@ -37,6 +37,11 @@ class TestAuditFixesAndIntegration(unittest.TestCase):
         res_ind = triage_indicator("https://example.com", cfg)
         self.assertIn("Strict offline", res_ind.metadata.get("offline_warning", ""))
 
+        with tempfile.TemporaryDirectory() as td, patch("triagetool.cli.send_webhook_alert") as mock_wh:
+            wh_cfg = RuntimeConfig(online=True, webhook_url="https://hooks.slack.com/services/T/B/X", cache_path=Path(td) / "wh.db", client_profile=client)
+            cli._record_and_alert(res_ind, wh_cfg)
+            mock_wh.assert_not_called()
+
     def test_threatfox_and_misp_trigger_malicious_floor(self):
         for src in ("threatfox", "misp"):
             b = ArtifactBundle(artifact_id=f"domain:{src}.tk", artifact_type="domain")
@@ -190,6 +195,22 @@ class TestAuditFixesAndIntegration(unittest.TestCase):
                 self.assertEqual(bad_ctx.exception.code, 400)
                 del_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/cases/{case_id}", method="DELETE")
                 self.assertTrue(json.loads(urllib.request.urlopen(del_req).read().decode())["ok"])
+
+                # Strict-offline client must block /api/misp/push (403) and outbound webhooks
+                cl_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/clients",
+                    data=json.dumps({"name": "OfflineCo", "strict_offline": True}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                cl_id = json.loads(urllib.request.urlopen(cl_req).read().decode())["client"]["id"]
+                misp_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/misp/push",
+                    data=json.dumps({"client_id": cl_id, "result": {"display_name": "secret.pdf", "metadata": {"client_name": "OfflineCo"}}}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as misp_ctx:
+                    urllib.request.urlopen(misp_req)
+                self.assertEqual(misp_ctx.exception.code, 403)
 
                 # /api/calibration endpoint responds cleanly
                 cal = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/calibration").read().decode())

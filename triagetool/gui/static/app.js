@@ -1306,10 +1306,13 @@ async function pushToMisp() {
   el("feedbackMsg").style.color = "var(--muted)";
   el("feedbackMsg").textContent = "Pushing event to MISP…";
   try {
+    const cid = el("activeClientSelect") ? el("activeClientSelect").value : "";
+    const payload = { result: lastRoot };
+    if (cid) payload.client_id = Number(cid);
     const res = await fetch("/api/misp/push", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ result: lastRoot }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "MISP push failed");

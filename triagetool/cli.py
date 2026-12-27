@@ -58,7 +58,7 @@ def _record_and_alert(result, cfg: RuntimeConfig, store: Optional[HistoryStore] 
         client_id=int(client["id"]) if client and client.get("id") else None,
         client_name=str(client.get("name", "")) if client else "",
     )
-    if cfg.webhook_url:
+    if cfg.webhook_url and cfg.online and not (client and client.get("strict_offline")):
         send_webhook_alert(cfg.webhook_url, rd)
     return rd
 
@@ -210,8 +210,11 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     print(f"Watching {folder} for new files (interval={args.interval}s, Ctrl+C to stop)...")
     try:
         while True:
-            for p in sorted(folder.iterdir()):
-                if not p.is_file() or p.name in seen:
+            entries = sorted(p for p in folder.iterdir() if p.is_file())
+            # Prune deleted filenames so `seen` stays bounded and re-dropped filenames are scanned
+            seen &= {p.name for p in entries}
+            for p in entries:
+                if p.name in seen:
                     continue
                 seen.add(p.name)
                 try:

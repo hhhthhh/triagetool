@@ -82,7 +82,8 @@ def extract_archive(
                     if len(members) >= max_children:
                         break
                     try:
-                        raw = zf.read(info.filename, pwd=pwd_bytes)[: max_member_bytes + 1]
+                        with zf.open(info, pwd=pwd_bytes) as mf:
+                            raw = mf.read(max_member_bytes + 1)
                     except NotImplementedError:
                         # AES-256 encrypted zip (unsupported by stdlib zipfile) -> fall back to 7z CLI
                         used_7z = True

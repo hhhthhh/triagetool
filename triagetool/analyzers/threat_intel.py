@@ -162,6 +162,9 @@ def run_threat_intel(bundle: ArtifactBundle, cfg: RuntimeConfig, indicator: str,
         for fn in tasks:
             fn()
     else:
+        # Pre-initialize shared intel_summary dict before fanning out threads
+        with bundle._lock:
+            bundle.metadata.setdefault("intel_summary", {})
         with ThreadPoolExecutor(max_workers=min(6, len(tasks))) as pool:
             futs = [pool.submit(fn) for fn in tasks]
             for f in futs:

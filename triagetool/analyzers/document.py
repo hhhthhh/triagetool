@@ -132,7 +132,8 @@ def _analyze_ooxml(bundle: ArtifactBundle, data: bytes) -> str:
             # External relationship (template injection / remote payload)
             for n in names:
                 if n.endswith(".rels"):
-                    raw = zf.read(n)[:200_000]
+                    with zf.open(n) as rf:
+                        raw = rf.read(200_000)
                     for m in EXT_REL_RE.findall(raw):
                         target = m.decode("utf-8", errors="ignore")
                         if target.lower().startswith(("http://", "https://", "file://", "\\\\")):
@@ -153,7 +154,8 @@ def _analyze_ooxml(bundle: ArtifactBundle, data: bytes) -> str:
                             )
                             texts.append(target)
                 elif n.endswith(".xml") and ("document.xml" in n or "sharedstrings.xml" in n):
-                    raw = zf.read(n)[:500_000]
+                    with zf.open(n) as xf:
+                        raw = xf.read(500_000)
                     stripped = re.sub(rb"<[^>]+>", b" ", raw).decode("utf-8", errors="ignore")
                     texts.append(stripped)
     except zipfile.BadZipFile as exc:

@@ -68,7 +68,7 @@ def _enrich_payload(result, store: HistoryStore, cfg: RuntimeConfig, *, history_
             rd = apply_sandbox_to_result_dict(rd, prev_sb, scoring_mode=cfg.scoring_mode)
     if not (hid and store.update_scan(hid, rd, mode=cfg.mode, scoring_mode=cfg.scoring_mode)):
         hid = store.record_scan(rd, mode=cfg.mode, scoring_mode=cfg.scoring_mode, client_id=cid, client_name=cname)
-    if cfg.webhook_url:
+    if cfg.webhook_url and cfg.online and not (client and client.get("strict_offline")):
         send_webhook_alert(cfg.webhook_url, rd)
     return _rehydrate_report_dict(rd, store, hid, cid)
 
@@ -594,6 +594,14 @@ def _make_handler(base_cfg: RuntimeConfig):
                     rd = body.get("result")
                     if not isinstance(rd, dict):
                         self._send_json({"error": "Missing result object"}, status=400)
+                        return
+                    effective_client = client_profile
+                    if not effective_client:
+                        cname_meta = str((rd.get("metadata") or {}).get("client_name") or "").strip()
+                        if cname_meta:
+                            effective_client = store.get_client_by_name(cname_meta)
+                    if effective_client and effective_client.get("strict_offline"):
+                        self._send_json({"error": f"MISP push blocked by strict-offline policy for client '{effective_client.get('name')}'."}, status=403)
                         return
                     out = push_to_misp_event(rd, cfg)
                     self._send_json(out)
