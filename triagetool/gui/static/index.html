@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>triagetool — Artifact-Agnostic Triage</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="app-shell">
+  <aside id="sidebar" class="sidebar">
+    <div class="sb-top">
+      <div class="sb-brand" id="brandHomeBtn" title="Back to Triage">
+        <div class="sb-title">triagetool</div>
+        <div class="sb-sub">Triage Workbench <span id="versionBadge" class="sb-ver">v0.1.0</span></div>
+      </div>
+      <button id="sidebarToggleBtn" class="secondary sb-collapse-btn" type="button" title="Collapse / expand sidebar">«</button>
+    </div>
+
+    <div class="sb-section sb-workspace">
+      <div class="sb-section-label">Workspace</div>
+      <select id="activeClientSelect" title="Active client workspace" class="sb-select">
+        <option value="">Client: Default</option>
+      </select>
+    </div>
+
+    <nav class="sb-section sb-nav">
+      <div class="sb-section-label">Navigation</div>
+      <button id="openTriageBtn" class="sb-nav-btn nav-active" type="button" title="Triage">
+        <span class="sb-ico">🔍</span><span class="sb-lbl">Triage</span>
+      </button>
+      <button id="openCasesBtn" class="sb-nav-btn" type="button" title="Incident Cases">
+        <span class="sb-ico">📁</span><span class="sb-lbl">Cases</span>
+      </button>
+      <button id="openHistoryBtn" class="sb-nav-btn" type="button" title="Scan History">
+        <span class="sb-ico">🕘</span><span class="sb-lbl">History</span>
+      </button>
+      <button id="openClientsBtn" class="sb-nav-btn" type="button" title="Client Workspaces">
+        <span class="sb-ico">🏢</span><span class="sb-lbl">Clients</span>
+      </button>
+    </nav>
+
+    <div class="sb-section sb-footer">
+      <div class="sb-section-label">Tools &amp; Config</div>
+      <button id="openPluginsBtn" class="sb-nav-btn" type="button" title="Tool Plugins">
+        <span class="sb-ico">🧩</span><span class="sb-lbl">Plugins <span id="pluginsCountBadge" class="pill" style="margin-left:auto;font-size:10px;padding:1px 6px;">—</span></span>
+      </button>
+      <button id="openSettingsBtn" class="sb-nav-btn" type="button" title="API Keys &amp; Settings">
+        <span class="sb-ico">🔑</span><span class="sb-lbl">API Keys</span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="app-content">
+
+<div id="pluginsModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:100;display:none;align-items:center;justify-content:center;padding:16px;">
+  <div class="card" style="width:100%;max-width:620px;margin:0;max-height:85vh;overflow:auto;">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <strong>Tool Plugins (Local &amp; CLI Analyzers)</strong>
+      <button id="closePluginsBtn" class="secondary" style="padding:4px 10px;font-size:12px;">Close</button>
+    </div>
+    <div class="status-line" style="margin-top:0;margin-bottom:12px;">
+      Plugins auto-detect free CLI tools installed on your machine. Custom Python plugins in <code>~/.config/triagetool/plugins/*.py</code> also appear here.
+    </div>
+    <div id="pluginsList"></div>
+  </div>
+</div>
+
+<div id="calibrationModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:105;display:none;align-items:center;justify-content:center;padding:16px;">
+  <div class="card" style="width:100%;max-width:740px;margin:0;max-height:86vh;display:flex;flex-direction:column;">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <strong>Self-Tuning Scoring Calibration (TP / FP Feedback)</strong>
+      <button id="closeCalibrationBtn" class="secondary" style="padding:4px 10px;font-size:12px;">Close</button>
+    </div>
+    <div id="calSummary" class="row" style="margin-bottom:10px;gap:8px;"></div>
+    <div style="overflow:auto;flex:1;">
+      <table>
+        <thead><tr><th>Signal Source</th><th>TP</th><th>FP</th><th>Precision</th><th>Reliability</th></tr></thead>
+        <tbody id="calBody"></tbody>
+      </table>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+      <span id="calMsg" class="status-line" style="margin:0;margin-right:auto;color:#4ade80;"></span>
+      <button id="resetCalBtn" class="secondary" type="button" style="padding:6px 12px;font-size:12px;">Reset Defaults</button>
+      <button id="applyCalBtn" type="button" style="padding:6px 14px;font-size:12px;">Apply Suggested Tuning</button>
+    </div>
+  </div>
+</div>
+
+<div id="detonateOverlay" class="detonate-overlay hidden" role="status" aria-live="polite">
+  <div class="detonate-loader-box">
+    <span class="spinner lg" aria-hidden="true"></span>
+    <div id="detonateLoaderTitle" class="detonate-loader-title">Detonating in isolated sandbox…</div>
+    <div id="detonateLoaderSub" class="detonate-loader-sub">Running sample and collecting runtime telemetry…</div>
+    <div id="detonateElapsed" class="status-line" style="margin:4px 0 0;font-family:monospace;">Elapsed: 0s</div>
+  </div>
+</div>
+
+<div id="settingsModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:100;display:none;align-items:center;justify-content:center;padding:16px;">
+  <div class="card settings-dialog">
+    <div class="settings-head">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <strong style="font-size:15px;">API Keys &amp; Integrations</strong>
+          <div class="status-line" style="margin:2px 0 0;">Saved locally to <code id="cfgPathLabel">~/.config/triagetool/config.json</code> (<code>0600</code>). Leave blank to keep existing.</div>
+        </div>
+        <button id="closeSettingsBtn" class="secondary" style="padding:5px 12px;font-size:12px;">Close</button>
+      </div>
+    </div>
+
+    <div class="settings-body">
+      <div class="settings-col">
+        <div class="settings-section-title">Threat Intelligence &amp; Alerts</div>
+        <div>
+          <div class="label-row"><label class="metric-label">VirusTotal (free tier)</label><a class="key-link" href="https://www.virustotal.com/gui/my-apikey" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyVt" type="password" placeholder="VT_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('vt_api_key','keyVt')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">abuse.ch (MalwareBazaar / URLhaus / ThreatFox)</label><a class="key-link" href="https://auth.abuse.ch/" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyAbuseCh" type="password" placeholder="ABUSECH_AUTH_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('abusech_auth_key','keyAbuseCh')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">AbuseIPDB (free tier)</label><a class="key-link" href="https://www.abuseipdb.com/account/api" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyAbuseIp" type="password" placeholder="ABUSEIPDB_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('abuseipdb_api_key','keyAbuseIp')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">AlienVault OTX (optional)</label><a class="key-link" href="https://otx.alienvault.com/api" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyOtx" type="password" placeholder="OTX_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('otx_api_key','keyOtx')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">urlscan.io (optional, passive)</label><a class="key-link" href="https://urlscan.io/user/profile/" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyUrlscan" type="password" placeholder="URLSCAN_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('urlscan_api_key','keyUrlscan')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">Hybrid Analysis (free Windows sandbox)</label><a class="key-link" href="https://www.hybrid-analysis.com/my-account" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyHybrid" type="password" placeholder="HYBRID_ANALYSIS_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('hybrid_analysis_api_key','keyHybrid')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <div class="label-row"><label class="metric-label">Hatching Tria.ge (free cloud sandbox)</label><a class="key-link" href="https://tria.ge/account" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row"><input id="keyTriage" type="password" placeholder="TRIAGE_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('triage_api_key','keyTriage')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <label class="metric-label">Webhook URL (Slack / Discord / Teams)</label>
+          <div class="field-row"><input id="keyWebhook" type="password" placeholder="https://hooks.slack.com/..." style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('webhook_url','keyWebhook')" title="Clear">×</button></div>
+        </div>
+      </div>
+
+      <div class="settings-col">
+        <div class="settings-section-title">AI Summary &amp; Reasoning</div>
+        <div>
+          <label class="metric-label">AI Provider</label>
+          <div class="field-row">
+            <select id="cfgLlmProvider" style="width:100%;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;">
+              <option value="auto">Auto-detect from key / URL</option>
+              <option value="gemini">Google Gemini (free tier)</option>
+              <option value="openai">OpenAI / Groq / OpenRouter</option>
+              <option value="anthropic">Anthropic Claude</option>
+              <option value="ollama">Local Ollama (offline)</option>
+            </select>
+          </div>
+        </div>
+        <div id="llmKeyRow">
+          <div class="label-row"><label id="llmKeyLabel" class="metric-label">AI API Key</label><a id="llmKeyLink" class="key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get key ↗</a></div>
+          <div class="field-row">
+            <input id="keyLlm" type="password" placeholder="Paste your AI API key" style="flex:1;" />
+            <button class="secondary btn-clear" type="button" onclick="clearKey('llm_api_key','keyLlm')" title="Clear">×</button>
+          </div>
+        </div>
+        <div id="llmUrlRow">
+          <label class="metric-label">LLM Base URL</label>
+          <div class="field-row"><input id="cfgLlmUrl" type="text" placeholder="http://127.0.0.1:11434" /></div>
+        </div>
+        <div>
+          <label class="metric-label">LLM Model</label>
+          <div class="field-row"><input id="cfgLlmModel" type="text" placeholder="gemini-2.5-flash" /></div>
+        </div>
+
+        <div class="settings-section-title" style="margin-top:6px;">MISP Two-Way Sync (Optional)</div>
+        <div>
+          <div class="label-row"><label class="metric-label">MISP Instance URL</label><a class="key-link" href="https://www.misp-project.org/" target="_blank" rel="noopener noreferrer">Docs ↗</a></div>
+          <div class="field-row"><input id="cfgMispUrl" type="text" placeholder="https://misp.local" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('misp_url','cfgMispUrl')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <label class="metric-label">MISP API Key</label>
+          <div class="field-row"><input id="keyMisp" type="password" placeholder="MISP_API_KEY" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('misp_api_key','keyMisp')" title="Clear">×</button></div>
+        </div>
+
+        <div class="settings-section-title" style="margin-top:6px;">Local QEMU/KVM VM (Optional High-Fidelity)</div>
+        <div>
+          <label class="metric-label">Windows Base Image (.qcow2 — never modified)</label>
+          <div class="field-row"><input id="cfgQemuWin" type="text" placeholder="/path/to/win10-sandbox.qcow2" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('qemu_windows_image','cfgQemuWin')" title="Clear">×</button></div>
+        </div>
+        <div>
+          <label class="metric-label">Linux Base Image (.qcow2 — never modified)</label>
+          <div class="field-row"><input id="cfgQemuLin" type="text" placeholder="/path/to/linux-sandbox.qcow2" style="flex:1;" /><button class="secondary btn-clear" type="button" onclick="clearKey('qemu_linux_image','cfgQemuLin')" title="Clear">×</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-foot">
+      <div class="row" style="justify-content:flex-end;">
+        <span id="settingsMsg" class="status-line" style="margin:0;margin-right:auto;color:#4ade80;"></span>
+        <button id="openCalibrationBtn" class="secondary" type="button">Calibration</button>
+        <button id="testAiBtn" class="secondary" type="button">Test AI Key</button>
+        <button id="saveSettingsBtn">Save Keys</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main id="triagePage">
+  <div id="errorBox" class="error-box hidden"></div>
+  <div id="busyLine" class="busy-banner hidden" style="margin-top:0;margin-bottom:14px;" role="status" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="busyText">Analyzing artifact...</span>
+  </div>
+
+  <div id="newScanBar" class="new-scan-bar hidden">
+    <div class="row">
+      <button id="expandInputBtn" type="button" style="padding:7px 14px;font-size:12px;">+ New Scan</button>
+      <span style="font-size:12px;color:var(--muted);">or drag &amp; drop any file anywhere on this page</span>
+    </div>
+    <span id="newScanActiveHint" style="font-size:12px;color:var(--muted);"></span>
+  </div>
+
+  <section id="inputCard" class="card">
+    <div class="input-grid">
+      <div>
+        <div id="dropzone" class="dropzone">
+          <strong>Drop file(s) here</strong> or click to browse
+          <p>Supports single or multi-file batch triage (.eml, .zip, .tar.gz, .js, .ps1, .py, .exe, .elf, .pdf, .docx…)</p>
+          <input id="fileInput" type="file" multiple class="hidden" />
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <input id="archivePwdInput" type="password" placeholder="Optional zip password (e.g. infected)" style="flex:1;padding:7px 10px;font-size:12px;" />
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;justify-content:center;gap:10px;">
+        <label class="metric-label" for="indicatorInput">Indicator (hash, URL, domain, IP)</label>
+        <div class="row">
+          <input id="indicatorInput" type="text" placeholder="SHA-256 / MD5 hash, URL, domain, or IP..." style="flex:1;" />
+          <button id="scanIndicatorBtn">Scan</button>
+        </div>
+        <label class="metric-label" for="rawTextInput" style="margin-top:2px;">Or paste raw email / headers / script</label>
+        <textarea id="rawTextInput" rows="3" placeholder="Paste raw .eml source, headers, PowerShell, JS, or HTML..." style="width:100%;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
+        <div class="row">
+          <input id="rawFilenameInput" type="text" value="pasted.eml" style="width:150px;padding:6px 8px;font-size:12px;" />
+          <button id="scanTextBtn" class="secondary" style="padding:7px 12px;font-size:12px;">Analyze Pasted Text</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="scan-options-bar">
+      <label class="opt-tile" for="onlineToggle">
+        <input id="onlineToggle" type="checkbox" checked />
+        <div>
+          <div class="opt-title">Online Threat-Intel</div>
+          <div class="opt-sub">VT, abuse.ch, AbuseIPDB, RDAP</div>
+        </div>
+      </label>
+
+      <label class="opt-tile" for="llmToggle">
+        <input id="llmToggle" type="checkbox" />
+        <div>
+          <div class="opt-title">AI Summary &amp; Reasoning</div>
+          <div class="opt-sub">Executive narrative &amp; actions</div>
+        </div>
+      </label>
+
+      <div class="opt-tile opt-select">
+        <label class="opt-title" for="modeSelect">Scan Mode</label>
+        <select id="modeSelect">
+          <option value="triage">Initial Triage (fast)</option>
+          <option value="deep">Deep Investigation (all plugins)</option>
+        </select>
+      </div>
+
+      <div class="opt-tile opt-select">
+        <label class="opt-title" for="scoringModeSelect">Scoring Model</label>
+        <select id="scoringModeSelect">
+          <option value="noisy_or">Noisy-OR (recommended)</option>
+          <option value="bayesian_linear">Bayesian Linear</option>
+        </select>
+      </div>
+    </div>
+    <div id="caveatBanner" class="status-line" style="color:#fbbf24;margin-top:8px;"></div>
+  </section>
+
+  <section id="resultArea" class="hidden">
+    <div id="batchCard" class="card hidden">
+      <div class="metric-label" style="margin-bottom:8px;">Batch Triage Queue (sorted highest risk first — click to inspect)</div>
+      <table>
+        <thead><tr><th>File</th><th>Type</th><th>Risk</th><th>Conf</th><th>Verdict</th></tr></thead>
+        <tbody id="batchBody"></tbody>
+      </table>
+      <div id="batchPager" class="pager hidden"></div>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button id="tabBtnOverview" class="tab-btn active" type="button" role="tab">Overview</button>
+      <button id="tabBtnIntel" class="tab-btn" type="button" role="tab">IOCs &amp; Intel <span id="tabIntelCount" class="tab-count">0</span></button>
+      <button id="tabBtnSignals" class="tab-btn" type="button" role="tab">Signals &amp; Tree <span id="tabSignalsCount" class="tab-count">0</span></button>
+      <button id="tabBtnForensics" class="tab-btn" type="button" role="tab">Forensics <span id="tabForensicsCount" class="tab-count">0</span></button>
+      <button id="tabBtnRespond" class="tab-btn" type="button" role="tab">Respond &amp; Hunt</button>
+      <button id="tabBtnGraph" class="tab-btn" type="button" role="tab">Attack Graph</button>
+    </div>
+
+    <!-- TAB 1: OVERVIEW (1. Summary -> 2. Score -> 3. MITRE -> 4. Sandbox or IOCs) -->
+    <div id="tabOverview">
+      <div id="corrCard" class="card hidden" style="border-color:rgba(249,115,22,0.45);padding:12px 16px;">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+          <div class="metric-label" style="color:#fdba74;">Cross-Scan Campaign Correlation</div>
+          <button id="createCaseFromCorrBtn" class="secondary" type="button" style="padding:4px 10px;font-size:11px;">+ Create Case from Campaign</button>
+        </div>
+        <div id="corrList"></div>
+      </div>
+
+      <!-- 1. Executive Summary -->
+      <div id="aiCard" class="card summary-card">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+          <div class="metric-label">Analyst Summary</div>
+          <span id="aiMetaPill" class="pill"></span>
+        </div>
+        <div id="aiTitle" style="font-size:16px;font-weight:700;margin-bottom:6px;"></div>
+        <div id="aiReason" style="font-size:13.5px;color:var(--text);line-height:1.55;margin-bottom:8px;"></div>
+        <div id="aiFindings" style="font-size:13px;margin-bottom:6px;"></div>
+        <div id="aiFpNotes" class="status-line" style="margin-bottom:6px;"></div>
+        <div id="aiNextSteps" style="font-size:13px;"></div>
+      </div>
+
+      <!-- 2. Score & Actions -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:14px;">
+          <div>
+            <div class="metric-label" id="activeTypeLabel">Artifact</div>
+            <div style="font-size:20px;font-weight:700;" id="activeName"></div>
+            <div class="status-line" id="activeId"></div>
+          </div>
+          <div class="row" style="gap:10px;">
+            <button id="fbTpBtn" class="btn-tp" type="button">⚠ True Positive</button>
+            <button id="fbFpBtn" class="btn-fp" type="button">✓ False Positive</button>
+          </div>
+        </div>
+
+        <div class="scores">
+          <div>
+            <div class="metric-label">Risk Score</div>
+            <div class="metric-val" id="riskVal">0.0</div>
+            <div id="verdictBadge" style="font-weight:700;font-size:14px;"></div>
+            <div class="bar-bg"><div id="riskBar" class="bar-fill" style="width:0%"></div></div>
+          </div>
+          <div>
+            <div class="metric-label">Confidence</div>
+            <div class="metric-val" id="confVal">0%</div>
+            <div id="confLabel" style="font-weight:700;font-size:14px;color:var(--muted);"></div>
+            <div class="bar-bg"><div id="confBar" class="bar-fill" style="width:0%;background:var(--accent);"></div></div>
+            <div class="status-line" id="confBreakdown"></div>
+          </div>
+          <div style="display:flex;flex-direction:column;justify-content:center;gap:8px;">
+            <div class="metric-label">Recommended Action</div>
+            <div id="actionPill" class="pill" style="font-size:13px;padding:6px 12px;width:fit-content;"></div>
+            <div id="guardrailsBox"></div>
+            <div id="drivenByBox" class="status-line"></div>
+          </div>
+        </div>
+
+        <div class="row" style="justify-content:space-between;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+          <div class="row">
+            <select id="detonateEngineSelect" title="Sandbox engine override" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:12px;">
+              <option value="auto">Auto (Detect OS)</option>
+              <option value="docker">Docker Multi-Arch (Linux ELF/Scripts)</option>
+              <option value="wine">Docker Wine (Windows PE/Scripts)</option>
+              <option value="qemu">QEMU/KVM Full VM (.qcow2)</option>
+              <option value="hybrid_analysis">Hybrid Analysis (Cloud)</option>
+              <option value="hatching_triage">Hatching Tria.ge (Cloud)</option>
+            </select>
+            <button id="detonateAutoBtn" class="secondary" type="button" style="padding:7px 14px;font-size:12px;border-color:rgba(79,140,255,0.5);color:#93c5fd;" title="Auto-detect OS/CPU architecture and detonate in isolated sandbox">Detonate (Auto)</button>
+            <select id="sandboxNetworkSelect" title="Sandbox network isolation mode (both have zero real internet or LAN egress)" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:12px;">
+              <option value="simulated" selected>Simulated Internet (FakeNet + PCAP)</option>
+              <option value="airgapped">Air-Gapped (No Network)</option>
+            </select>
+          </div>
+          <div class="menu-wrap">
+            <button id="exportMenuBtn" class="secondary" type="button" style="padding:7px 14px;font-size:12px;">Export / More ▾</button>
+            <div id="exportMenuPop" class="menu-pop hidden">
+              <button id="exportHtmlBtn" type="button">HTML Report</button>
+              <button id="exportJsonBtn" type="button">JSON Export</button>
+              <button id="exportMdBtn" type="button">Markdown Export</button>
+              <button id="exportEvidenceBtn" type="button">⬇ Evidence Bundle (.zip)</button>
+              <div class="menu-divider"></div>
+              <button id="addToCaseBtn" type="button">+ Add to Incident Case</button>
+              <button id="pushMispBtn" type="button">Push to MISP</button>
+              <button id="runDeepBtn" type="button">Run Deep Local Diff</button>
+            </div>
+          </div>
+        </div>
+        <div id="detonateStatusBanner" class="detonate-banner hidden" role="status" aria-live="polite"></div>
+        <div id="feedbackMsg" class="status-line" style="margin:8px 0 0;color:#4ade80;"></div>
+      </div>
+
+      <!-- 3. MITRE ATT&CK -->
+      <div id="mitreCard" class="card hidden">
+        <div class="metric-label" style="margin-bottom:8px;">MITRE ATT&amp;CK Techniques</div>
+        <div id="mitrePills" class="row"></div>
+      </div>
+
+      <!-- 4a. Sandbox Analysis (shown when ran) -->
+      <div id="sandboxCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <div class="metric-label">Sandbox Analysis &amp; Execution Details</div>
+          <div id="sandboxBadges" class="row"></div>
+        </div>
+        <div id="sandboxSections" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <!-- 4b. Defanged IOCs fallback on Overview (shown when Sandbox has NOT been run) -->
+      <div id="overviewIocCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div class="metric-label">Defanged IOCs (safe for sharing)</div>
+          <div class="row">
+            <button id="copyIocsOverviewBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy Defanged</button>
+            <button id="exportCsvOverviewBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">CSV</button>
+            <button id="exportStixOverviewBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">STIX 2.1</button>
+          </div>
+        </div>
+        <pre id="overviewIocText" style="margin:0;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;overflow:auto;max-height:200px;"></pre>
+      </div>
+    </div>
+
+    <!-- TAB 2: IOCs & INTEL -->
+    <div id="tabIntel" class="hidden">
+      <div id="iocCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div class="metric-label">Defanged IOCs (safe for sharing)</div>
+          <div class="row">
+            <button id="copyIocsBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy Defanged</button>
+            <button id="exportCsvIocsBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">CSV</button>
+            <button id="exportStixIocsBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">STIX 2.1</button>
+          </div>
+        </div>
+        <pre id="iocText" style="margin:0;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;overflow:auto;max-height:240px;"></pre>
+      </div>
+
+      <div id="intelCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div class="metric-label">Binary &amp; Threat-Intel Details</div>
+          <div id="intelBadges" class="row"></div>
+        </div>
+        <div id="intelSections" style="display:grid;gap:8px;"></div>
+      </div>
+
+      <div id="intelEmptyMsg" class="card hidden" style="color:var(--muted);font-size:13px;">
+        No IOCs, binary profiles, or external threat-intel hits recorded for this artifact.
+      </div>
+    </div>
+
+    <!-- TAB 3: SIGNALS & TREE -->
+    <div id="tabSignals" class="hidden">
+      <div id="treeCard" class="card hidden">
+        <div class="metric-label" style="margin-bottom:8px;">Nested Artifact Tree (click to inspect)</div>
+        <div id="treeContainer"></div>
+      </div>
+
+      <div class="card">
+        <div class="metric-label" style="margin-bottom:8px;">Signals &amp; Evidence</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:10%;">Direction</th>
+              <th style="width:8%;">Severity</th>
+              <th style="width:16%;">Source</th>
+              <th style="width:44%;">Signal</th>
+              <th style="width:22%;">Ref</th>
+            </tr>
+          </thead>
+          <tbody id="signalsBody"></tbody>
+        </table>
+        <div id="signalsPager" class="pager hidden"></div>
+      </div>
+    </div>
+
+    <!-- TAB: OFFLINE FORENSICS (Deobfuscation, Categorized Strings, Variant Similarity) -->
+    <div id="tabForensics" class="hidden">
+      <div id="forensicsSimCard" class="card hidden">
+        <div class="metric-label" style="margin-bottom:8px;">Offline Variant Similarity (MinHash / Imphash)</div>
+        <div id="forensicsSimList"></div>
+      </div>
+
+      <div id="forensicsLayersCard" class="card hidden">
+        <div class="metric-label" style="margin-bottom:8px;">Auto-Deobfuscated Payload Layers (Offline)</div>
+        <div id="forensicsLayersList" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <div id="forensicsStringsCard" class="card hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <div>
+            <div class="metric-label">Categorized Binary &amp; Script Strings (ASCII + UTF-16LE)</div>
+            <div id="forensicsStringsMeta" class="status-line" style="margin:2px 0 0;"></div>
+          </div>
+          <input id="stringsSearchInput" type="text" placeholder="Filter strings..." style="width:220px;padding:6px 10px;font-size:12px;" />
+        </div>
+        <div id="forensicsStringsBody" style="display:grid;gap:10px;"></div>
+      </div>
+
+      <div id="forensicsEmptyMsg" class="card hidden" style="color:var(--muted);font-size:13px;">
+        No obfuscation layers, binary strings, or similar past samples were found for this artifact.
+      </div>
+    </div>
+
+    <!-- TAB 4: RESPOND & HUNT -->
+    <div id="tabRespond" class="hidden">
+      <div class="card">
+        <div class="metric-label" style="margin-bottom:8px;">Containment Playbook</div>
+        <ol id="rkChecklist" style="margin:0;padding-left:20px;display:grid;gap:6px;font-size:13px;line-height:1.5;"></ol>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div class="metric-label">Plain-English Client Incident Email</div>
+          <button id="copyClientEmailBtn" class="secondary" type="button" style="padding:5px 12px;font-size:12px;">Copy Email</button>
+        </div>
+        <pre id="rkClientEmail" class="sb-term" style="max-height:240px;overflow:auto;"></pre>
+      </div>
+
+      <div class="card">
+        <div class="metric-label" style="margin-bottom:10px;">SIEM / EDR / Email Hunt &amp; Purge Queries</div>
+        <div style="display:grid;gap:14px;">
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">Microsoft Sentinel / Defender XDR (KQL)</strong>
+              <button id="copyKqlBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy KQL</button>
+            </div>
+            <pre id="rkKql" class="sb-term" style="max-height:220px;overflow:auto;"></pre>
+          </div>
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">Splunk (SPL)</strong>
+              <button id="copySplunkBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy SPL</button>
+            </div>
+            <pre id="rkSplunk" class="sb-term" style="max-height:180px;overflow:auto;"></pre>
+          </div>
+          <div id="rkM365Wrap" class="hidden">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">Microsoft 365 / Exchange Online Purge &amp; Block</strong>
+              <button id="copyM365Btn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy PowerShell</button>
+            </div>
+            <pre id="rkM365" class="sb-term" style="max-height:200px;overflow:auto;"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="metric-label" style="margin-bottom:10px;">1-Click Detection Rules &amp; Blocklist</div>
+        <div style="display:grid;gap:14px;">
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">YARA Rule (<code>.yar</code>)</strong>
+              <div class="row">
+                <button id="copyYaraBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy YARA</button>
+                <button id="dlYaraBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">⬇ Download .yar</button>
+              </div>
+            </div>
+            <pre id="rkYara" class="sb-term" style="max-height:260px;overflow:auto;"></pre>
+          </div>
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">Sigma Rule (<code>.sigma.yml</code>)</strong>
+              <div class="row">
+                <button id="copySigmaBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy Sigma</button>
+                <button id="dlSigmaBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">⬇ Download .yml</button>
+              </div>
+            </div>
+            <pre id="rkSigma" class="sb-term" style="max-height:260px;overflow:auto;"></pre>
+          </div>
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:13px;">Firewall / DNS / EDR Blocklist</strong>
+              <div class="row">
+                <button id="copyBlocklistBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">Copy Blocklist</button>
+                <button id="dlBlocklistBtn" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">⬇ Download .txt</button>
+              </div>
+            </div>
+            <pre id="rkBlocklist" class="sb-term" style="max-height:180px;overflow:auto;"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: INTERACTIVE ATTACK-CHAIN GRAPH -->
+    <div id="tabGraph" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <div>
+            <div class="metric-label">Interactive Attack-Chain &amp; Campaign Graph</div>
+            <div class="status-line" style="margin:2px 0 0;">Click any node to inspect execution context, mapped MITRE ATT&amp;CK TTP, full payload/IOC details, and quick actions.</div>
+          </div>
+          <button id="dlGraphSvgBtn" class="secondary" type="button" style="padding:5px 12px;font-size:12px;">⬇ Download SVG</button>
+        </div>
+        <div id="attackGraphWrap" style="overflow:auto;background:#0b0e14;border:1px solid var(--border);border-radius:10px;padding:12px;min-height:260px;"></div>
+        <div id="graphInspector" class="graph-inspector hidden"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<main id="casesPage" class="hidden" style="max-width:1280px;">
+  <div class="row" style="justify-content:space-between;margin-bottom:16px;">
+    <div class="row">
+      <button id="backToTriageBtn" class="secondary" type="button" style="padding:6px 12px;font-size:12px;">← Back to Triage</button>
+      <div>
+        <div style="font-size:20px;font-weight:700;">Incident Cases</div>
+        <div class="status-line" style="margin:0;">Group related artifacts, track investigation status &amp; notes, and export combined client briefs.</div>
+      </div>
+    </div>
+    <div class="row">
+      <select id="caseStatusFilter" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;">
+        <option value="">All Statuses</option>
+        <option value="OPEN">OPEN</option>
+        <option value="INVESTIGATING">INVESTIGATING</option>
+        <option value="CONTAINED">CONTAINED</option>
+        <option value="CLOSED">CLOSED</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="cases-layout">
+    <div style="display:grid;gap:14px;">
+      <div class="card" style="margin:0;">
+        <div class="metric-label" style="margin-bottom:8px;">Create New Case</div>
+        <div style="display:grid;gap:8px;">
+          <input id="caseTitleInput" type="text" placeholder="Case title (e.g. Q4 Phishing Wave — Acme)" style="padding:8px 10px;font-size:13px;" />
+          <select id="caseTemplateSelect" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;">
+            <option value="">Playbook: None (blank)</option>
+            <option value="phishing_bec">Playbook: Phishing / BEC</option>
+            <option value="malware_endpoint">Playbook: Malware / Endpoint</option>
+            <option value="ransomware_c2">Playbook: Ransomware / Active C2</option>
+            <option value="generic">Playbook: Generic (NIST 800-61)</option>
+          </select>
+          <div class="row">
+            <select id="caseSevSelect" style="flex:1;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;">
+              <option value="LOW">Severity: Low</option>
+              <option value="MEDIUM" selected>Severity: Medium</option>
+              <option value="HIGH">Severity: High</option>
+              <option value="CRITICAL">Severity: Critical</option>
+            </select>
+            <button id="createCaseBtn" type="button" style="padding:8px 14px;font-size:12px;">+ Create</button>
+          </div>
+        </div>
+        <div id="casesMsg" class="status-line" style="margin:8px 0 0;color:#4ade80;"></div>
+      </div>
+
+      <div class="card" style="margin:0;">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <div class="metric-label">Cases</div>
+          <span id="casesCountBadge" class="pill">0</span>
+        </div>
+        <div id="casesList" style="display:grid;gap:6px;max-height:58vh;overflow:auto;"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0;min-height:420px;">
+      <div id="caseEmptyState" style="padding:48px 20px;text-align:center;color:var(--muted);font-size:14px;">
+        Select an incident case on the left to view its timeline, edit notes, or export a combined client brief — or create a new case.
+      </div>
+      <div id="caseDetailBox" class="hidden"></div>
+    </div>
+  </div>
+</main>
+
+<main id="historyPage" class="hidden" style="max-width:1280px;">
+  <div class="row" style="justify-content:space-between;margin-bottom:16px;">
+    <div>
+      <div style="font-size:20px;font-weight:700;">Scan History</div>
+      <div class="status-line" style="margin:0;">Click any recorded scan to inspect its full report, IOCs, and Respond &amp; Hunt kit.</div>
+    </div>
+    <button id="clearHistoryBtn" class="secondary" type="button" style="padding:7px 14px;font-size:12px;color:#fca5a5;border-color:rgba(239,68,68,0.4);">Clear History</button>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:12px;">
+      <input id="histSearch" type="text" placeholder="Search artifact name, SHA-256 hash, or client..." style="flex:1;min-width:200px;padding:8px 12px;font-size:13px;" />
+      <select id="histVerdict" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;">
+        <option value="">All Verdicts</option>
+        <option value="MALICIOUS">MALICIOUS</option>
+        <option value="HIGH_RISK">HIGH_RISK</option>
+        <option value="SUSPICIOUS">SUSPICIOUS</option>
+        <option value="LOW_RISK">LOW_RISK</option>
+        <option value="BENIGN">BENIGN</option>
+      </select>
+      <button id="histFilterBtn" class="secondary" type="button" style="padding:8px 16px;font-size:13px;">Filter</button>
+    </div>
+    <table>
+      <thead><tr><th style="width:32%;">Artifact</th><th style="width:16%;">Client</th><th style="width:12%;">Type</th><th style="width:10%;">Score</th><th style="width:15%;">Verdict</th><th style="width:15%;">Feedback</th></tr></thead>
+      <tbody id="historyBody"></tbody>
+    </table>
+    <div id="historyPager" class="pager hidden"></div>
+  </div>
+</main>
+
+<main id="clientsPage" class="hidden" style="max-width:1280px;">
+  <div class="row" style="justify-content:space-between;margin-bottom:16px;">
+    <div>
+      <div style="font-size:20px;font-weight:700;">Client Workspaces</div>
+      <div class="status-line" style="margin:0;">Tailor BEC detection, allowlists, offline policies, and cross-client correlation per organization.</div>
+    </div>
+  </div>
+
+  <div class="cases-layout" style="grid-template-columns: 400px minmax(0, 1fr);">
+    <div style="display:grid;gap:14px;">
+      <div class="card" style="margin:0;">
+        <div class="metric-label" style="margin-bottom:10px;">Add / Update Client</div>
+        <div style="display:grid;gap:10px;">
+          <input id="clName" type="text" placeholder="Client name (e.g. Acme Corp)" />
+          <input id="clDomains" type="text" placeholder="Owned domains (comma-separated, e.g. acme.com, acme.org)" />
+          <input id="clVips" type="text" placeholder="VIP names for BEC detection (e.g. Jane Doe, John Smith)" />
+          <input id="clAllowlist" type="text" placeholder="Known-good hashes/domains (comma-separated)" />
+          <label style="font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input id="clStrictOffline" type="checkbox" /> Enforce strict offline policy for this client
+          </label>
+          <div class="row" style="justify-content:flex-end;">
+            <span id="clientsMsg" class="status-line" style="margin:0;margin-right:auto;color:#4ade80;"></span>
+            <button id="saveClientBtn" type="button">Save Client</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="background:rgba(79,140,255,0.08);border:1px solid rgba(79,140,255,0.3);border-radius:10px;padding:12px 14px;font-size:12px;color:#cbd5e1;line-height:1.55;">
+        <strong style="color:#93c5fd;">What are Client Workspaces?</strong><br />
+        Select a client in the left sidebar before scanning to apply their context:
+        <ul style="margin:6px 0 0 16px;padding:0;display:grid;gap:4px;">
+          <li><strong>Owned Domains &amp; VIP Names:</strong> Catches executive impersonation (BEC) when a VIP emails from outside their real domain.</li>
+          <li><strong>Allowlist:</strong> Suppresses false positives on known-good client hashes or domains.</li>
+          <li><strong>Strict Offline:</strong> Blocks external threat-intel and cloud AI so sensitive files never leave your machine.</li>
+          <li><strong>Cross-Client Correlation:</strong> Alerts you when an IOC seen at one client appears at another.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card" style="margin:0;min-height:360px;">
+      <div class="metric-label" style="margin-bottom:10px;">Saved Clients</div>
+      <div id="clientsList" style="display:grid;gap:8px;"></div>
+    </div>
+  </div>
+</main>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

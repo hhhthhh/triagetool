@@ -1,0 +1,72 @@
+# Secrets, API keys, and local runtime configs
+.env
+.env.*
+!.env.example
+config.json
+secrets.json
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*api_key*
+*credentials*
+
+# Local SQLite databases, caches, and logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+.cache/
+
+# Captured network traffic, exported reports, and evidence bundles
+*.pcap
+*.pcapng
+*_evidence.zip
+*.triage.html
+*.triage.json
+*.triage.md
+*.iocs.csv
+*.stix.json
+*.blocklist.txt
+
+# Malware samples, quarantine folders, and QEMU VM images
+samples/
+quarantine/
+*.qcow2
+*.qcow
+*.vmdk
+*.vdi
+*.iso
+*.raw
+
+# Python bytecode, packaging, and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
