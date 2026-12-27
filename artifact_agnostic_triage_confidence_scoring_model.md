@@ -110,15 +110,25 @@ Confidence is the weighted combination of three independent factors:
 $$C = \text{clamp}\left(0.45 \cdot C_{\text{coverage}} + 0.35 \cdot C_{\text{agreement}} + 0.20 \cdot C_{\text{reliability}},\ 0.0,\ 1.0\right)$$
 
 1. **Coverage ($C_{\text{coverage}}$):** Did the right analyzers actually run and return data?
-   $$C_{\text{coverage}} = \frac{\left|\text{analyzers\_succeeded}\right|}{\max\left(1,\ \left|\text{analyzers\_attempted}\right|\right)}$$
+
+   ```math
+   C_{\text{coverage}} = \frac{\left|\text{analyzers\_succeeded}\right|}{\max\left(1,\ \left|\text{analyzers\_attempted}\right|\right)}
+   ```
+
    *(Note: If an API times out or returns "Not Found / No Data", exclude it from `analyzers_succeeded`.)*
 
 2. **Agreement ($C_{\text{agreement}}$):** Do the signals point in the same direction, or do they contradict each other?
    Let $M = \sum_{d_i = +1} s_i W_i$ and $B = \sum_{d_i = -1} s_i W_i$.
-   $$C_{\text{agreement}} = \begin{cases} 0.0 & \text{if } M + B = 0 \\ \dfrac{|M - B|}{M + B} & \text{otherwise} \end{cases}$$
+
+   ```math
+   C_{\text{agreement}} = \begin{cases} 0.0 & \text{if } M + B = 0 \\ \dfrac{|M - B|}{M + B} & \text{otherwise} \end{cases}
+   ```
 
 3. **Mean Source Reliability ($C_{\text{reliability}}$):** Average trustworthiness of the non-neutral signals collected:
-   $$C_{\text{reliability}} = \frac{\sum_{i: d_i \neq 0} r_i}{\max\left(1,\ \left|\{i: d_i \neq 0\}\right|\right)}$$
+
+   ```math
+   C_{\text{reliability}} = \frac{\sum_{i: d_i \neq 0} r_i}{\max\left(1,\ \left|\{i: d_i \neq 0\}\right|\right)}
+   ```
 
 ### Confidence Labels
 * **`0.80 – 1.00`:** `HIGH` (Strong multi-source coverage and agreement)
