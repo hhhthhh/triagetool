@@ -137,6 +137,7 @@ DEFAULT_SOURCE_RELIABILITY: Dict[str, float] = {
     "pe_analysis": 0.78,
     "elf_analysis": 0.75,
     "offline_forensics": 0.84,
+    "wazuh_siem": 0.84,
     "magic_bytes": 0.80,
     "static_script": 0.78,
     "entropy": 0.72,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import threading
 import urllib.parse
@@ -588,6 +589,29 @@ def _make_handler(base_cfg: RuntimeConfig):
 
                     reset_calibration_weights()
                     self._send_json({"ok": True, "calibration": compute_calibration_suggestions(store.path)})
+                    return
+
+                if self.path == "/api/integrations/wazuh":
+                    import hmac
+                    from ..wazuh import ingest_wazuh_alert
+
+                    expected_tok = os.environ.get("TRIAGETOOL_WAZUH_TOKEN", "").strip()
+                    if expected_tok:
+                        hdr_tok = (self.headers.get("X-TriageTool-Token") or "").strip()
+                        if not hdr_tok:
+                            auth_h = (self.headers.get("Authorization") or "").strip()
+                            if auth_h.lower().startswith("bearer "):
+                                hdr_tok = auth_h[7:].strip()
+                        if not hdr_tok or not hmac.compare_digest(hdr_tok, expected_tok):
+                            self._send_json({"error": "Invalid or missing Wazuh webhook token"}, status=401)
+                            return
+
+                    alert_obj = body.get("alert") if isinstance(body.get("alert"), dict) else body
+                    raw_case_id = body.get("case_id")
+                    target_case = int(raw_case_id) if str(raw_case_id or "").isdigit() else None
+                    auto_case = bool(body.get("auto_case", True))
+                    out = ingest_wazuh_alert(alert_obj, cfg, store, case_id=target_case, auto_case=auto_case)
+                    self._send_json(out)
                     return
 
                 if self.path == "/api/misp/push":

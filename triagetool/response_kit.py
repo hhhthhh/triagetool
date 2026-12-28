@@ -543,6 +543,105 @@ def _build_sigma_rule(
     return "\n".join(lines)
 
 
+def _esc_xml(val: str) -> str:
+    return (
+        str(val)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("\n", " ")
+        .replace("\r", " ")
+    )
+
+
+def _build_wazuh_dql(result_dict: Dict[str, Any], iocs: Dict[str, List[str]], sb: Dict[str, List[str]]) -> str:
+    """Generate copy-pasteable Wazuh Dashboard / OpenSearch DQL hunt queries (Sysmon + FIM)."""
+    hashes = (iocs.get("sha256") or [])[:5]
+    ips = sorted(set((iocs.get("ips") or []) + sb["hosts"]))[:8]
+    doms = sorted(set((iocs.get("domains") or []) + sb["domains"]))[:8]
+    regs = sb["registry_keys"][:4]
+    name = str(result_dict.get("display_name") or "artifact")
+
+    clauses: List[str] = []
+    for h in hashes:
+        clauses.append(f'data.win.eventdata.hashes:*{h}* OR syscheck.sha256_after:"{h}"')
+    for ip in ips:
+        clauses.append(f'data.win.eventdata.destinationIp:"{_esc_dq(ip)}" OR data.dstip:"{_esc_dq(ip)}"')
+    for d in doms:
+        clauses.append(f'data.win.eventdata.queryName:"{_esc_dq(d)}" OR data.win.eventdata.destinationHostname:*{_esc_dq(d)}*')
+    for rk in regs:
+        leaf = rk.split("\\")[-1]
+        if leaf:
+            clauses.append(f'data.win.eventdata.targetObject:*{_esc_dq(leaf)}*')
+    if not clauses:
+        clauses.append(f'data.win.eventdata.image:*{_esc_dq(name)}* OR data.win.eventdata.commandLine:*{_esc_dq(name)}* OR syscheck.path:*{_esc_dq(name)}*')
+
+    return "// Wazuh Dashboard (OpenSearch DQL) — Sysmon & FIM Fleet Hunt\n" + " OR\n".join(f"({c})" for c in clauses[:8])
+
+
+def _build_wazuh_rule_xml(
+    result_dict: Dict[str, Any],
+    iocs: Dict[str, List[str]],
+    sb: Dict[str, List[str]],
+    mitre: List[Dict[str, Any]],
+) -> str:
+    """Generate a ready-to-paste Wazuh Manager custom rule snippet for /var/ossec/etc/rules/local_rules.xml."""
+    name = str(result_dict.get("display_name") or "artifact")
+    verdict = str(result_dict.get("verdict") or "SUSPICIOUS")
+    level = 12 if verdict == "MALICIOUS" else (10 if verdict == "HIGH_RISK" else 7)
+    hashes = (iocs.get("sha256") or [])[:4]
+    ips = sorted(set((iocs.get("ips") or []) + sb["hosts"]))[:5]
+    doms = sorted(set((iocs.get("domains") or []) + sb["domains"]))[:5]
+    mitre_ids = [m["id"] for m in mitre[:4] if m.get("id")]
+
+    mitre_xml = ""
+    if mitre_ids:
+        mitre_xml = "    <mitre>\n" + "".join(f"      <id>{_esc_xml(mid)}</id>\n" for mid in mitre_ids) + "    </mitre>\n"
+
+    rules: List[str] = []
+    rid = 100501
+    if hashes:
+        pat = "|".join(re.escape(h) for h in hashes)
+        rules.append(
+            f'  <rule id="{rid}" level="{level}">\n'
+            f'    <if_group>sysmon_event1|syscheck</if_group>\n'
+            f'    <match type="pcre2">(?i)({pat})</match>\n'
+            f'    <description>triagetool: Known {verdict} file hash detected ({_esc_xml(name)})</description>\n'
+            f'{mitre_xml}'
+            f'  </rule>'
+        )
+        rid += 1
+    if doms or ips:
+        net_items = [re.escape(x) for x in (doms + ips)[:8]]
+        pat = "|".join(net_items)
+        rules.append(
+            f'  <rule id="{rid}" level="{level}">\n'
+            f'    <if_group>sysmon_event3|sysmon_event22|windows</if_group>\n'
+            f'    <match type="pcre2">(?i)({pat})</match>\n'
+            f'    <description>triagetool: Outbound connection/DNS to {verdict} C2 indicator ({_esc_xml(name)})</description>\n'
+            f'{mitre_xml}'
+            f'  </rule>'
+        )
+        rid += 1
+    if not rules:
+        rules.append(
+            f'  <rule id="{rid}" level="{level}">\n'
+            f'    <if_group>sysmon_event1|syscheck</if_group>\n'
+            f'    <match>{_esc_xml(name)}</match>\n'
+            f'    <description>triagetool: Suspicious artifact activity observed ({_esc_xml(name)})</description>\n'
+            f'{mitre_xml}'
+            f'  </rule>'
+        )
+
+    return (
+        "<!-- Paste into /var/ossec/etc/rules/local_rules.xml and restart wazuh-manager -->\n"
+        '<group name="triagetool,sysmon,">\n'
+        + "\n".join(rules)
+        + "\n</group>"
+    )
+
+
 def _build_blocklist(iocs: Dict[str, List[str]], sb: Dict[str, List[str]]) -> str:
     lines: List[str] = []
     ips = sorted(set((iocs.get("ips") or []) + sb["hosts"]))
@@ -582,11 +681,14 @@ def build_response_kit(result_dict: Dict[str, Any]) -> Dict[str, Any]:
         "blocklist": _build_blocklist(iocs, sb),
         "kql": _build_kql(result_dict, iocs, sb),
         "splunk": _build_splunk(result_dict, iocs, sb),
+        "wazuh_dql": _build_wazuh_dql(result_dict, iocs, sb),
         "m365_purge": _build_m365_purge(result_dict, iocs),
         "yara": _build_yara_rule(result_dict, iocs, sb, mitre),
         "yara_filename": f"{safe_stem}.yar",
         "sigma": _build_sigma_rule(result_dict, iocs, sb, mitre),
         "sigma_filename": f"{safe_stem}.sigma.yml",
+        "wazuh_rule_xml": _build_wazuh_rule_xml(result_dict, iocs, sb, mitre),
+        "wazuh_rule_filename": f"{safe_stem}.wazuh_rules.xml",
     }
 
 
@@ -598,12 +700,14 @@ def format_response_kit_text(kit: Dict[str, Any]) -> str:
         "\n=== CLIENT INCIDENT EMAIL ===\n" + (kit.get("client_email") or ""),
         "\n=== MICROSOFT SENTINEL / DEFENDER KQL ===\n" + (kit.get("kql") or ""),
         "\n=== SPLUNK SPL ===\n" + (kit.get("splunk") or ""),
+        "\n=== WAZUH / OPENSEARCH DQL ===\n" + (kit.get("wazuh_dql") or ""),
     ]
     if kit.get("m365_purge"):
         sections.append("\n=== M365 / EXCHANGE ONLINE PURGE ===\n" + kit["m365_purge"])
     sections.extend([
         "\n=== YARA RULE ===\n" + (kit.get("yara") or ""),
         "\n=== SIGMA RULE (YAML) ===\n" + (kit.get("sigma") or ""),
+        "\n=== WAZUH CUSTOM RULE (local_rules.xml) ===\n" + (kit.get("wazuh_rule_xml") or ""),
         "\n=== BLOCKLIST ===\n" + (kit.get("blocklist") or ""),
     ])
     return "\n".join(sections)

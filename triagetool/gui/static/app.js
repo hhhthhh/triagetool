@@ -1376,6 +1376,7 @@ function renderResponseKit(kit) {
   if (el("rkClientEmail")) el("rkClientEmail").textContent = kit.client_email || "";
   if (el("rkKql")) el("rkKql").textContent = kit.kql || "";
   if (el("rkSplunk")) el("rkSplunk").textContent = kit.splunk || "";
+  if (el("rkWazuhDql")) el("rkWazuhDql").textContent = kit.wazuh_dql || "";
   if (el("rkM365Wrap")) {
     const hasM365 = Boolean(kit.m365_purge && kit.m365_purge.trim());
     el("rkM365Wrap").classList.toggle("hidden", !hasM365);
@@ -1383,6 +1384,7 @@ function renderResponseKit(kit) {
   }
   if (el("rkYara")) el("rkYara").textContent = kit.yara || "";
   if (el("rkSigma")) el("rkSigma").textContent = kit.sigma || "";
+  if (el("rkWazuhRule")) el("rkWazuhRule").textContent = kit.wazuh_rule_xml || "";
   if (el("rkBlocklist")) el("rkBlocklist").textContent = kit.blocklist || "";
 }
 
@@ -2684,11 +2686,14 @@ el("resetCalBtn").onclick = async () => {
 el("copyClientEmailBtn").onclick = () => lastResponseKit && copyWithFeedback("copyClientEmailBtn", lastResponseKit.client_email);
 el("copyKqlBtn").onclick = () => lastResponseKit && copyWithFeedback("copyKqlBtn", lastResponseKit.kql);
 el("copySplunkBtn").onclick = () => lastResponseKit && copyWithFeedback("copySplunkBtn", lastResponseKit.splunk);
+if (el("copyWazuhDqlBtn")) el("copyWazuhDqlBtn").onclick = () => lastResponseKit && copyWithFeedback("copyWazuhDqlBtn", lastResponseKit.wazuh_dql);
 el("copyM365Btn").onclick = () => lastResponseKit && copyWithFeedback("copyM365Btn", lastResponseKit.m365_purge);
 el("copyYaraBtn").onclick = () => lastResponseKit && copyWithFeedback("copyYaraBtn", lastResponseKit.yara);
 el("dlYaraBtn").onclick = () => lastResponseKit && download(lastResponseKit.yara_filename || "rule.yar", lastResponseKit.yara, "text/plain");
 el("copySigmaBtn").onclick = () => lastResponseKit && copyWithFeedback("copySigmaBtn", lastResponseKit.sigma);
 el("dlSigmaBtn").onclick = () => lastResponseKit && download(lastResponseKit.sigma_filename || "rule.sigma.yml", lastResponseKit.sigma, "text/yaml");
+if (el("copyWazuhRuleBtn")) el("copyWazuhRuleBtn").onclick = () => lastResponseKit && copyWithFeedback("copyWazuhRuleBtn", lastResponseKit.wazuh_rule_xml);
+if (el("dlWazuhRuleBtn")) el("dlWazuhRuleBtn").onclick = () => lastResponseKit && download(lastResponseKit.wazuh_rule_filename || "local_rules.xml", lastResponseKit.wazuh_rule_xml, "application/xml");
 el("copyBlocklistBtn").onclick = () => lastResponseKit && copyWithFeedback("copyBlocklistBtn", lastResponseKit.blocklist);
 el("dlBlocklistBtn").onclick = () => lastResponseKit && download(`${(lastRoot && lastRoot.display_name) || "artifact"}.blocklist.txt`, lastResponseKit.blocklist, "text/plain");
 
