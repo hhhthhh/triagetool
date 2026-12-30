@@ -234,7 +234,8 @@ class HistoryStore:
                         closed_at TEXT DEFAULT '',
                         root_cause TEXT DEFAULT '',
                         control_gaps TEXT DEFAULT '',
-                        lessons_learned TEXT DEFAULT ''
+                        lessons_learned TEXT DEFAULT '',
+                        correlation_key TEXT DEFAULT ''
                     )
                     """
                 )
@@ -243,9 +244,11 @@ class HistoryStore:
                     "lead_analyst", "initial_access_vector", "patient_zero_at",
                     "detected_at", "contained_at", "closed_at",
                     "root_cause", "control_gaps", "lessons_learned",
+                    "correlation_key",
                 ):
                     if col_name not in case_cols:
                         conn.execute(f"ALTER TABLE incident_cases ADD COLUMN {col_name} TEXT DEFAULT ''")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_cases_corr ON incident_cases(correlation_key)")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS case_assets (
@@ -769,6 +772,33 @@ class HistoryStore:
             return []
 
     # ---- Incident Cases ----
+    def find_open_case_by_correlation_key(
+        self,
+        correlation_key: str,
+        *,
+        client_id: Optional[int] = None,
+    ) -> Optional[int]:
+        """Find the most recent OPEN/INVESTIGATING Case matching an exact correlation key."""
+        key = str(correlation_key or "").strip()
+        if not self._enabled or not key:
+            return None
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id FROM incident_cases
+                    WHERE correlation_key = ?
+                      AND status IN ('OPEN', 'INVESTIGATING')
+                      AND client_id IS ?
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT 1
+                    """,
+                    (key, int(client_id) if client_id is not None else None),
+                ).fetchone()
+            return int(row[0]) if row else None
+        except sqlite3.Error:
+            return None
+
     def create_case(
         self,
         title: str,
@@ -781,6 +811,7 @@ class HistoryStore:
         history_ids: Optional[List[int]] = None,
         lead_analyst: str = "",
         template: str = "",
+        correlation_key: str = "",
     ) -> Dict[str, Any]:
         if not self._enabled:
             return {"id": 0, "title": title}
@@ -792,10 +823,10 @@ class HistoryStore:
             cur = conn.execute(
                 """
                 INSERT INTO incident_cases
-                    (title, client_id, client_name, status, severity, notes, created_at, updated_at, lead_analyst, detected_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (title, client_id, client_name, status, severity, notes, created_at, updated_at, lead_analyst, detected_at, correlation_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (title.strip(), client_id, client_name or "", st, sev, notes or "", now, now, (lead_analyst or "").strip(), iso),
+                (title.strip(), client_id, client_name or "", st, sev, notes or "", now, now, (lead_analyst or "").strip(), iso, (correlation_key or "").strip()),
             )
             cid = int(cur.lastrowid)
             conn.execute(

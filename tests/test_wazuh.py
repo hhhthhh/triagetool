@@ -19,7 +19,12 @@ from triagetool.config import RuntimeConfig
 from triagetool.gui.server import _make_handler
 from triagetool.response_kit import build_response_kit
 from triagetool.storage import HistoryStore
-from triagetool.wazuh import compute_alert_fingerprint, ingest_wazuh_alert, parse_wazuh_alert
+from triagetool.wazuh import (
+    compute_alert_fingerprint,
+    compute_case_correlation_key,
+    ingest_wazuh_alert,
+    parse_wazuh_alert,
+)
 
 
 def _sample_sysmon_alert() -> dict:
@@ -141,8 +146,9 @@ class TestWazuhIntegration(unittest.TestCase):
             self.assertEqual(len(case_after["events"]), 1)
             self.assertEqual(case_after["events"][0]["occurrences"], 2)
 
-            # Distinct host whose name is a prefix ("WIN1") must NOT merge into "WIN11-LAB"
+            # Distinct host whose name is a prefix ("WIN1", agent 002) must NOT merge into "WIN11-LAB" (agent 001)
             alert_win1 = json.loads(json.dumps(alert))
+            alert_win1["agent"]["id"] = "002"
             alert_win1["agent"]["name"] = "WIN1"
             alert_win1["data"]["win"]["eventdata"]["hashes"] = "SHA256=" + "D" * 64 + ",IMPHASH=" + "E" * 32
             parsed_w1 = parse_wazuh_alert(alert_win1)
@@ -272,15 +278,114 @@ class TestWazuhIntegration(unittest.TestCase):
             self.assertEqual(o_fim["result"]["artifact_type"], "file")
             self.assertEqual(o_fim["result"]["display_name"], "/etc/sudoers")
 
+            # Unrelated rule on the same host (FIM 550 vs SSHD 5712) must open a SEPARATE Case
             o_net = ingest_wazuh_alert(net_alert, cfg, st)
-            self.assertEqual(o_net["case_id"], o_fim["case_id"])
-            case = st.get_case(o_fim["case_id"])
-            assert case is not None
-            types = {s["artifact_type"] for s in case["scans"]}
-            self.assertIn("file", types)
+            self.assertNotEqual(o_net["case_id"], o_fim["case_id"])
+            net_case = st.get_case(o_net["case_id"])
+            assert net_case is not None
+            types = {s["artifact_type"] for s in net_case["scans"]}
             self.assertIn("ip", types)
             self.assertIn("url", types)
             self.assertNotIn("script", types)
+
+    def test_case_correlation_key_separation_and_pid_normalized_sudo_dedup(self):
+        r510 = _sample_rule510_alert("2026-12-30T15:30:00Z")
+        auth_fail_1 = {
+            "id": "1735582330.1001",
+            "timestamp": "2026-12-30T15:32:10Z",
+            "agent": {"id": "004", "name": "pop-test-agent", "ip": "10.0.0.22"},
+            "rule": {
+                "id": "5503",
+                "level": 5,
+                "description": "PAM: User login failed.",
+                "groups": ["pam", "syslog", "authentication_failed"],
+                "mitre": {"id": ["T1110.001"]},
+            },
+            "data": {"dstuser": "ham"},
+            "full_log": "Dec 30 15:32:10 pop-test-agent unix_chkpwd[97477]: password check failed for user (ham)",
+        }
+        auth_fail_2 = {
+            "id": "1735582334.1002",
+            "timestamp": "2026-12-30T15:32:14Z",
+            "agent": {"id": "004", "name": "pop-test-agent", "ip": "10.0.0.22"},
+            "rule": {
+                "id": "5503",
+                "level": 5,
+                "description": "PAM: User login failed.",
+                "groups": ["pam", "syslog", "authentication_failed"],
+                "mitre": {"id": ["T1110.001"]},
+            },
+            "data": {"dstuser": "ham"},
+            "full_log": "Dec 30 15:32:14 pop-test-agent unix_chkpwd[97512]: password check failed for user (ham)",
+        }
+        auth_multi_5551 = {
+            "id": "1735582340.1003",
+            "timestamp": "2026-12-30T15:32:20Z",
+            "agent": {"id": "004", "name": "pop-test-agent", "ip": "10.0.0.22"},
+            "rule": {
+                "id": "5551",
+                "level": 10,
+                "description": "PAM: Multiple failed logins in a small period of time.",
+                "groups": ["pam", "syslog", "authentication_failures"],
+                "mitre": {"id": ["T1110.001"]},
+            },
+            "data": {"dstuser": "ham"},
+            "full_log": "Dec 30 15:32:20 pop-test-agent sudo[97515]: pam_unix(sudo:auth): authentication failure; user=ham",
+        }
+        auth_5557_no_mitre = {
+            "id": "1735582350.1004",
+            "timestamp": "2026-12-30T15:32:30Z",
+            "agent": {"id": "004", "name": "pop-test-agent", "ip": "10.0.0.22"},
+            "rule": {
+                "id": "5557",
+                "level": 5,
+                "description": "Password authentication failed (no MITRE).",
+                "groups": ["pam", "syslog"],
+            },
+            "full_log": "Dec 30 15:32:30 pop-test-agent unix_chkpwd[97520]: password check failed for user (ham)",
+        }
+
+        # Different alert_id, timestamp, and bracketed PID must yield the EXACT same fingerprint
+        self.assertEqual(
+            compute_alert_fingerprint(parse_wazuh_alert(auth_fail_1)),
+            compute_alert_fingerprint(parse_wazuh_alert(auth_fail_2)),
+        )
+        # Correlation keys: Rule 510 -> (004, rule:510), Rule 5503/5551 -> (004, mitre:T1110.001), Rule 5557 -> (004, rule:5557)
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(r510)), "wazuh:004:rule:510")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_fail_1)), "wazuh:004:mitre:T1110.001")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_multi_5551)), "wazuh:004:mitre:T1110.001")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_5557_no_mitre)), "wazuh:004:rule:5557")
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "corr.db"
+            st = HistoryStore(db)
+            cfg = RuntimeConfig(online=False, cache_path=db)
+
+            o_510 = ingest_wazuh_alert(r510, cfg, st)
+            o_af1 = ingest_wazuh_alert(auth_fail_1, cfg, st)
+            o_af2 = ingest_wazuh_alert(auth_fail_2, cfg, st)
+            o_5551 = ingest_wazuh_alert(auth_multi_5551, cfg, st)
+            o_5557 = ingest_wazuh_alert(auth_5557_no_mitre, cfg, st)
+
+            # Unrelated incidents on the SAME host open separate Cases
+            self.assertNotEqual(o_510["case_id"], o_af1["case_id"])
+            self.assertNotEqual(o_510["case_id"], o_5557["case_id"])
+            self.assertNotEqual(o_af1["case_id"], o_5557["case_id"])
+
+            # Repeated sudo/unix_chkpwd password failure with different PID deduplicates into 1 telemetry card (occurrences=2)
+            self.assertEqual(o_af2["case_id"], o_af1["case_id"])
+            self.assertTrue(o_af2["deduplicated"])
+            self.assertEqual(o_af2["occurrences"], 2)
+
+            # Related escalation rule (5551) sharing (agent_id, primary_mitre_id) correlates into the same auth Case
+            self.assertEqual(o_5551["case_id"], o_af1["case_id"])
+            auth_case = st.get_case(o_af1["case_id"])
+            assert auth_case is not None
+            self.assertEqual(len(auth_case["events"]), 2)
+            ev_5503 = next(e for e in auth_case["events"] if e["rule_id"] == "5503")
+            self.assertEqual(ev_5503["occurrences"], 2)
+            self.assertEqual(ev_5503["first_seen"], "2026-12-30T15:32:10Z")
+            self.assertEqual(ev_5503["last_seen"], "2026-12-30T15:32:14Z")
 
     def test_wazuh_http_endpoint_raw_evidence_and_bundle_export(self):
         sudo_alert = _sample_sudo_alert()

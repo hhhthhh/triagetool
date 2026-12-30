@@ -39,6 +39,9 @@ _URL_RE = re.compile(r"https?://[^\s'\"<>)\]]{4,220}", re.IGNORECASE)
 _SYSLOG_TS_PREFIX_RE = re.compile(
     r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+)"
 )
+_INLINE_ISO_TS_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
+_INLINE_SYSLOG_TS_RE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b")
+_PID_BRACKET_RE = re.compile(r"\[\d+\]")
 _SENSITIVE_FIM_RE = re.compile(
     r"(?i)(?:/etc/(?:passwd|shadow|sudoers|crontab|cron\.|ld\.so|rc\.local|systemd/system|ssh/sshd_config)|"
     r"\.ssh/authorized_keys|/tmp/|/dev/shm/|\\Windows\\System32\\|\\AppData\\Roaming\\|\\Start Menu\\Programs\\Startup\\)"
@@ -259,13 +262,40 @@ def parse_wazuh_alert(alert: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _normalize_log_for_fingerprint(log: str) -> str:
+    """Strip volatile timestamps and bracketed PIDs (e.g. `unix_chkpwd[97477]`) before hashing."""
+    txt = _SYSLOG_TS_PREFIX_RE.sub("", str(log or "").strip())
+    txt = _INLINE_ISO_TS_RE.sub("", txt)
+    txt = _INLINE_SYSLOG_TS_RE.sub("", txt)
+    txt = _PID_BRACKET_RE.sub("[PID]", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def compute_case_correlation_key(parsed: Dict[str, Any]) -> str:
+    """Build the Case correlation key: `(agent_id, primary_mitre_id)` when present, else `(agent_id, rule_id)`."""
+    agent_key = (
+        str(parsed.get("agent_id") or "").strip().lower()
+        or str(parsed.get("agent_name") or "unknown-agent").strip().lower()
+    )
+    mitre_ids = [str(m).strip().upper() for m in (parsed.get("mitre_ids") or []) if str(m).strip()]
+    if mitre_ids:
+        return f"wazuh:{agent_key}:mitre:{mitre_ids[0]}"
+    rule_id = str(parsed.get("rule_id") or "unknown").strip()
+    return f"wazuh:{agent_key}:rule:{rule_id}"
+
+
 def compute_alert_fingerprint(parsed: Dict[str, Any]) -> str:
-    """Compute a stable SHA-256 deduplication fingerprint for a normalized Wazuh alert."""
-    norm_log = _SYSLOG_TS_PREFIX_RE.sub("", str(parsed.get("full_log") or "").strip())
+    """Compute a stable SHA-256 deduplication fingerprint excluding timestamp, alert_id, and bracketed PIDs."""
+    norm_log = _normalize_log_for_fingerprint(str(parsed.get("full_log") or ""))
+    norm_cmd = _PID_BRACKET_RE.sub("[PID]", str(parsed.get("command_line") or "").strip())
+    agent_ident = (
+        str(parsed.get("agent_id") or "").strip().lower()
+        or str(parsed.get("agent_name") or "").strip().lower()
+    )
     parts = [
-        str(parsed.get("agent_name") or "").strip().lower(),
+        agent_ident,
         str(parsed.get("rule_id") or "").strip(),
-        str(parsed.get("command_line") or "").strip(),
+        norm_cmd,
         str(parsed.get("syscheck_path") or "").strip(),
         str(parsed.get("sha256") or "").strip().lower(),
         str(parsed.get("md5") or "").strip().lower(),
@@ -561,14 +591,6 @@ def _format_timeline_entry(parsed: Dict[str, Any]) -> Tuple[str, str]:
     return title, " | ".join(bits)
 
 
-def _find_open_agent_case_id(store: HistoryStore, agent_name: str, client_id: Optional[int]) -> Optional[int]:
-    agent_prefix = f"wazuh: {agent_name.lower()} "
-    for existing_c in store.list_cases(client_id=client_id):
-        if existing_c.get("status") in {"OPEN", "INVESTIGATING"} and str(existing_c.get("title", "")).lower().startswith(agent_prefix):
-            return int(existing_c["id"])
-    return None
-
-
 def ingest_wazuh_alert(
     alert: Dict[str, Any],
     cfg: RuntimeConfig,
@@ -580,7 +602,10 @@ def ingest_wazuh_alert(
     """Parse, normalize, deduplicate, and ingest a Wazuh JSON alert into a Case.
 
     - Drops rules listed in ``WAZUH_IGNORED_RULES`` cleanly at ingest.
-    - Deduplicates identical alerts in open Cases via SHA-256 fingerprint (incrementing ``occurrences``).
+    - Matches open Cases by correlation key ``(agent_id, primary_mitre_id)`` when MITRE is present,
+      or ``(agent_id, rule_id)`` otherwise, so unrelated incidents on the same host open separate Cases.
+    - Deduplicates identical alerts in open Cases via normalized SHA-256 fingerprint (excluding
+      timestamp, alert_id, and bracketed PIDs) and increments ``occurrences``.
     - Preserves the original Wazuh JSON payload as attached raw evidence on the Case.
     - Routes ONLY extracted observables (commands, files/hashes, network IOCs) into TriageTool's
       scoring pipeline — never generating fake `.txt` script artifacts for alert wrappers.
@@ -606,6 +631,7 @@ def ingest_wazuh_alert(
             "result": None,
         }
 
+    correlation_key = compute_case_correlation_key(parsed)
     fingerprint = compute_alert_fingerprint(parsed)
     observables = extract_wazuh_observables(parsed)
     tl_title, tl_details = _format_timeline_entry(parsed)
@@ -620,7 +646,7 @@ def ingest_wazuh_alert(
     with _WAZUH_CASE_LOCK:
         target_cid: Optional[int] = case_id
         if should_case and not target_cid:
-            target_cid = _find_open_agent_case_id(store, parsed["agent_name"], cid)
+            target_cid = store.find_open_case_by_correlation_key(correlation_key, client_id=cid)
 
         if target_cid and store.find_case_event_by_fingerprint(target_cid, fingerprint):
             ev, dedup = store.upsert_case_event(
@@ -649,6 +675,7 @@ def ingest_wazuh_alert(
                 "artifacts_created": 0,
                 "case_id": target_cid,
                 "event_id": (ev or {}).get("id"),
+                "correlation_key": correlation_key,
                 "fingerprint": fingerprint,
                 "wazuh_alert": parsed,
                 "result": primary_rd,
@@ -704,6 +731,7 @@ def ingest_wazuh_alert(
                     notes=f"Auto-created from Wazuh Rule {parsed['rule_id']} (level {parsed['rule_level']}).",
                     history_ids=created_hids,
                     template="malware_endpoint",
+                    correlation_key=correlation_key,
                 )
 
             if linked_case:
@@ -770,6 +798,7 @@ def ingest_wazuh_alert(
         "artifacts_created": len(created_hids),
         "case_id": linked_case["id"] if linked_case else None,
         "event_id": (event_rec or {}).get("id"),
+        "correlation_key": correlation_key,
         "fingerprint": fingerprint,
         "wazuh_alert": parsed,
         "result": primary_rd,
