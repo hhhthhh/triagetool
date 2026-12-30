@@ -17,6 +17,7 @@ services:
       context: .
       dockerfile: Dockerfile
     image: ${TRIAGETOOL_IMAGE:-triagetool:latest}
+    pull_policy: build
     container_name: triagetool
     restart: unless-stopped
     ports:
@@ -79,6 +80,7 @@ services:
       context: ./triagetool/sandboxes
       dockerfile: Dockerfile.linux
     image: ${TRIAGETOOL_SANDBOX_LINUX_IMAGE:-triagetool-sandbox-linux:latest}
+    pull_policy: build
     entrypoint: ["/bin/true"]
 
   sandbox-wine:
@@ -88,6 +90,7 @@ services:
       context: ./triagetool/sandboxes
       dockerfile: Dockerfile.wine
     image: ${TRIAGETOOL_SANDBOX_WINE_IMAGE:-triagetool-sandbox-wine:latest}
+    pull_policy: build
     entrypoint: ["/bin/true"]
 
   sandbox-pcap:
@@ -96,6 +99,7 @@ services:
       context: ./triagetool/sandboxes
       dockerfile: Dockerfile.pcap
     image: ${TRIAGETOOL_SANDBOX_PCAP_IMAGE:-triagetool-sandbox-pcap:latest}
+    pull_policy: build
     entrypoint: ["/bin/true"]
 
   # ---------------------------------------------------------------------------
