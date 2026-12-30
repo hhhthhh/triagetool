@@ -81,6 +81,16 @@ class TestWazuhIntegration(unittest.TestCase):
             out2 = ingest_wazuh_alert(alert, cfg, st)
             self.assertEqual(out2["case_id"], out["case_id"])
 
+            # Distinct host whose name is a prefix ("WIN1") must NOT merge into "WIN11-LAB"
+            alert_win1 = json.loads(json.dumps(alert))
+            alert_win1["agent"]["name"] = "WIN1"
+            alert_win1["data"]["win"]["eventdata"]["hashes"] = "SHA256=" + "D" * 64 + ",IMPHASH=" + "E" * 32
+            parsed_w1 = parse_wazuh_alert(alert_win1)
+            self.assertEqual(parsed_w1["sha256"], "d" * 64)
+            self.assertEqual(parsed_w1["md5"], "")  # Must NOT misread IMPHASH as MD5
+            out_win1 = ingest_wazuh_alert(alert_win1, cfg, st)
+            self.assertNotEqual(out_win1["case_id"], out["case_id"])
+
             # Respond & Hunt generates Wazuh DQL and valid local_rules.xml
             kit = build_response_kit(out["result"])
             self.assertIn("data.win.eventdata.hashes", kit["wazuh_dql"])

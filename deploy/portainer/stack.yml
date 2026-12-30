@@ -1,0 +1,58 @@
+# Portainer Stack — Full Workbench + Local Docker/Wine/FakeNet Sandboxes
+#
+# Recommended Portainer deployment:
+#   Portainer -> Stacks -> Add stack -> Repository (Git)
+#   Compose path: deploy/portainer/stack.yml
+#
+# Also used automatically by deploy/portainer/templates.json (Portainer App Templates).
+# If you prefer pasting into Portainer's Web Editor without a Git repo, use deploy/portainer/stack-prebuilt.yml.
+
+services:
+  triagetool:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: ${TRIAGETOOL_IMAGE:-triagetool:latest}
+    container_name: triagetool
+    restart: unless-stopped
+    ports:
+      - "${TRIAGETOOL_PORT:-8765}:8765"
+    environment:
+      TRIAGETOOL_HOST: "0.0.0.0"
+      TRIAGETOOL_PORT: "8765"
+      TRIAGETOOL_ALLOWED_ORIGINS: "${TRIAGETOOL_ALLOWED_ORIGINS:-}"
+      TRIAGETOOL_WAZUH_TOKEN: "${TRIAGETOOL_WAZUH_TOKEN:-}"
+      TRIAGETOOL_SANDBOX_HOST_TMPDIR: "${TRIAGETOOL_SANDBOX_HOST_TMPDIR:-}"
+      TRIAGETOOL_SANDBOX_LINUX_IMAGE: "${TRIAGETOOL_SANDBOX_LINUX_IMAGE:-triagetool-sandbox-linux:latest}"
+      TRIAGETOOL_SANDBOX_WINE_IMAGE: "${TRIAGETOOL_SANDBOX_WINE_IMAGE:-triagetool-sandbox-wine:latest}"
+      TRIAGETOOL_SANDBOX_PCAP_IMAGE: "${TRIAGETOOL_SANDBOX_PCAP_IMAGE:-triagetool-sandbox-pcap:latest}"
+      VT_API_KEY: "${VT_API_KEY:-}"
+      ABUSECH_AUTH_KEY: "${ABUSECH_AUTH_KEY:-}"
+      ABUSEIPDB_API_KEY: "${ABUSEIPDB_API_KEY:-}"
+      OTX_API_KEY: "${OTX_API_KEY:-}"
+      URLSCAN_API_KEY: "${URLSCAN_API_KEY:-}"
+      HYBRID_ANALYSIS_API_KEY: "${HYBRID_ANALYSIS_API_KEY:-}"
+      TRIAGE_API_KEY: "${TRIAGE_API_KEY:-}"
+      MISP_URL: "${MISP_URL:-}"
+      MISP_API_KEY: "${MISP_API_KEY:-}"
+      TRIAGETOOL_WEBHOOK_URL: "${TRIAGETOOL_WEBHOOK_URL:-}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-auto}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-http://host.docker.internal:11434}"
+      LLM_MODEL: "${LLM_MODEL:-llama3.2}"
+    volumes:
+      - triagetool_data:/data
+      - triagetool_sandbox:/data/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  triagetool_data:
+  triagetool_sandbox:

@@ -8,10 +8,13 @@ __pycache__
 *.db-wal
 *.db-shm
 *.pcap
+!triagetool/sandboxes/Dockerfile.pcap
 *.pcapng
 *.qcow2
 *.log
 tests/
+deploy/
+integrations/
 samples/
 quarantine/
 .venv/

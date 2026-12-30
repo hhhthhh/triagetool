@@ -1,0 +1,210 @@
+{
+  "version": "3",
+  "templates": [
+    {
+      "type": 3,
+      "title": "triagetool — Full Workbench + Local Sandboxes",
+      "description": "Artifact-agnostic cybersecurity triage, zero-egress FakeNet sandbox detonation (Multi-Arch Linux & Wine), offline forensics, Respond & Hunt kits, Wazuh ingestion, and IR Case Workspace.",
+      "note": "Mounts /var/run/docker.sock and a shared sandbox staging volume so triagetool can build and launch locked-down sibling sandbox containers on demand from the Web GUI. All API keys are optional and can also be configured inside the GUI.",
+      "categories": [
+        "Security",
+        "SOC",
+        "DFIR"
+      ],
+      "platform": "linux",
+      "repository": {
+        "url": "https://github.com/hhhthhh/triagetool",
+        "stackfile": "deploy/portainer/stack.yml"
+      },
+      "env": [
+        {
+          "name": "TRIAGETOOL_PORT",
+          "label": "Web GUI Port",
+          "default": "8765",
+          "description": "Host port published for the triagetool Web GUI and API."
+        },
+        {
+          "name": "TRIAGETOOL_ALLOWED_ORIGINS",
+          "label": "Allowed Reverse-Proxy Origins (optional)",
+          "default": "",
+          "description": "Comma-separated browser origins if accessed via a reverse proxy (e.g. https://triage.corp.local).",
+          "preset": false
+        },
+        {
+          "name": "TRIAGETOOL_WAZUH_TOKEN",
+          "label": "Wazuh Webhook Token (optional)",
+          "default": "",
+          "description": "Shared secret required on POST /api/integrations/wazuh when set.",
+          "preset": false
+        },
+        {
+          "name": "VT_API_KEY",
+          "label": "VirusTotal API Key (optional)",
+          "default": "",
+          "description": "Free VirusTotal v3 API key.",
+          "preset": false
+        },
+        {
+          "name": "ABUSECH_AUTH_KEY",
+          "label": "abuse.ch Auth Key (optional)",
+          "default": "",
+          "description": "Free key for MalwareBazaar, URLhaus, and ThreatFox.",
+          "preset": false
+        },
+        {
+          "name": "ABUSEIPDB_API_KEY",
+          "label": "AbuseIPDB API Key (optional)",
+          "default": "",
+          "description": "Free AbuseIPDB v2 API key.",
+          "preset": false
+        },
+        {
+          "name": "OTX_API_KEY",
+          "label": "AlienVault OTX API Key (optional)",
+          "default": "",
+          "description": "Free AlienVault OTX API key.",
+          "preset": false
+        },
+        {
+          "name": "URLSCAN_API_KEY",
+          "label": "urlscan.io API Key (optional)",
+          "default": "",
+          "description": "Free urlscan.io passive lookup API key.",
+          "preset": false
+        },
+        {
+          "name": "HYBRID_ANALYSIS_API_KEY",
+          "label": "Hybrid Analysis API Key (optional)",
+          "default": "",
+          "description": "Free cloud sandbox API key.",
+          "preset": false
+        },
+        {
+          "name": "TRIAGE_API_KEY",
+          "label": "Hatching Tria.ge API Key (optional)",
+          "default": "",
+          "description": "Free cloud sandbox API key.",
+          "preset": false
+        },
+        {
+          "name": "LLM_PROVIDER",
+          "label": "AI Provider (optional)",
+          "default": "auto",
+          "description": "auto, ollama, gemini, openai, or anthropic.",
+          "select": [
+            {
+              "text": "Auto-detect",
+              "value": "auto",
+              "default": true
+            },
+            {
+              "text": "Ollama (Local Offline)",
+              "value": "ollama",
+              "default": false
+            },
+            {
+              "text": "Google Gemini",
+              "value": "gemini",
+              "default": false
+            },
+            {
+              "text": "OpenAI / Compatible",
+              "value": "openai",
+              "default": false
+            },
+            {
+              "text": "Anthropic Claude",
+              "value": "anthropic",
+              "default": false
+            }
+          ]
+        },
+        {
+          "name": "LLM_BASE_URL",
+          "label": "LLM Base URL (optional)",
+          "default": "http://host.docker.internal:11434",
+          "description": "Endpoint URL for Ollama or OpenAI-compatible servers."
+        },
+        {
+          "name": "LLM_MODEL",
+          "label": "LLM Model (optional)",
+          "default": "llama3.2",
+          "description": "Model name used when AI semantic analysis is enabled."
+        },
+        {
+          "name": "LLM_API_KEY",
+          "label": "LLM API Key (optional)",
+          "default": "",
+          "description": "API key for cloud LLM providers (not needed for local Ollama).",
+          "preset": false
+        }
+      ]
+    },
+    {
+      "type": 3,
+      "title": "triagetool — Hardened (No Docker Socket / Cloud Sandboxes Only)",
+      "description": "Locked-down non-root deployment of triagetool without /var/run/docker.sock. Supports static/deep analysis, threat intel, offline forensics, PCAP analysis, Respond & Hunt kits, Wazuh ingestion, IR Cases, and cloud sandboxes.",
+      "note": "Runs as UID 10001 with read-only rootfs, cap_drop=ALL, and no-new-privileges. Local Docker/Wine detonation is disabled; use Hybrid Analysis or Hatching Tria.ge for dynamic detonation.",
+      "categories": [
+        "Security",
+        "SOC",
+        "DFIR"
+      ],
+      "platform": "linux",
+      "repository": {
+        "url": "https://github.com/hhhthhh/triagetool",
+        "stackfile": "deploy/portainer/stack-hardened.yml"
+      },
+      "env": [
+        {
+          "name": "TRIAGETOOL_PORT",
+          "label": "Web GUI Port",
+          "default": "8765",
+          "description": "Host port published for the triagetool Web GUI and API."
+        },
+        {
+          "name": "TRIAGETOOL_ALLOWED_ORIGINS",
+          "label": "Allowed Reverse-Proxy Origins (optional)",
+          "default": "",
+          "description": "Comma-separated browser origins if accessed via a reverse proxy (e.g. https://triage.corp.local).",
+          "preset": false
+        },
+        {
+          "name": "TRIAGETOOL_WAZUH_TOKEN",
+          "label": "Wazuh Webhook Token (optional)",
+          "default": "",
+          "description": "Shared secret required on POST /api/integrations/wazuh when set.",
+          "preset": false
+        },
+        {
+          "name": "VT_API_KEY",
+          "label": "VirusTotal API Key (optional)",
+          "default": "",
+          "description": "Free VirusTotal v3 API key.",
+          "preset": false
+        },
+        {
+          "name": "ABUSECH_AUTH_KEY",
+          "label": "abuse.ch Auth Key (optional)",
+          "default": "",
+          "description": "Free key for MalwareBazaar, URLhaus, and ThreatFox.",
+          "preset": false
+        },
+        {
+          "name": "HYBRID_ANALYSIS_API_KEY",
+          "label": "Hybrid Analysis API Key (optional)",
+          "default": "",
+          "description": "Free cloud sandbox API key.",
+          "preset": false
+        },
+        {
+          "name": "TRIAGE_API_KEY",
+          "label": "Hatching Tria.ge API Key (optional)",
+          "default": "",
+          "description": "Free cloud sandbox API key.",
+          "preset": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+# Portainer Stack — Hardened / No-Docker-Socket Variant (Static, TI, Forensics, IR Cases, Wazuh, Cloud Sandboxes)
+#
+# Use this stack when host security policy forbids mounting /var/run/docker.sock.
+# Runs as unprivileged UID 10001 with a read-only root filesystem, dropped Linux capabilities,
+# and no-new-privileges enabled.
+#
+# Portainer deployment:
+#   Portainer -> Stacks -> Add stack -> Repository (Git)
+#   Compose path: deploy/portainer/stack-hardened.yml
+
+services:
+  triagetool:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: ${TRIAGETOOL_IMAGE:-triagetool:latest}
+    container_name: triagetool
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+    ports:
+      - "${TRIAGETOOL_PORT:-8765}:8765"
+    environment:
+      TRIAGETOOL_HOST: "0.0.0.0"
+      TRIAGETOOL_PORT: "8765"
+      TRIAGETOOL_ALLOWED_ORIGINS: "${TRIAGETOOL_ALLOWED_ORIGINS:-}"
+      TRIAGETOOL_WAZUH_TOKEN: "${TRIAGETOOL_WAZUH_TOKEN:-}"
+      VT_API_KEY: "${VT_API_KEY:-}"
+      ABUSECH_AUTH_KEY: "${ABUSECH_AUTH_KEY:-}"
+      ABUSEIPDB_API_KEY: "${ABUSEIPDB_API_KEY:-}"
+      OTX_API_KEY: "${OTX_API_KEY:-}"
+      URLSCAN_API_KEY: "${URLSCAN_API_KEY:-}"
+      HYBRID_ANALYSIS_API_KEY: "${HYBRID_ANALYSIS_API_KEY:-}"
+      TRIAGE_API_KEY: "${TRIAGE_API_KEY:-}"
+      MISP_URL: "${MISP_URL:-}"
+      MISP_API_KEY: "${MISP_API_KEY:-}"
+      TRIAGETOOL_WEBHOOK_URL: "${TRIAGETOOL_WEBHOOK_URL:-}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-auto}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-http://host.docker.internal:11434}"
+      LLM_MODEL: "${LLM_MODEL:-llama3.2}"
+    volumes:
+      - triagetool_data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  triagetool_data:

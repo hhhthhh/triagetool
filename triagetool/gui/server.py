@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import re
+import signal
 import threading
 import urllib.parse
 import webbrowser
@@ -106,6 +107,10 @@ def _make_handler(base_cfg: RuntimeConfig):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
+
+            if path in ("/health", "/api/health"):
+                self._send_json({"status": "ok", "version": __version__})
+                return
 
             if path in ("/", "/index.html", "/styles.css", "/app.js"):
                 fname = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
@@ -347,12 +352,18 @@ def _make_handler(base_cfg: RuntimeConfig):
             self._send_json({"error": "Not found"}, status=404)
 
         def _origin_allowed(self) -> bool:
-            origin = (self.headers.get("Origin") or "").strip().lower()
+            origin = (self.headers.get("Origin") or "").strip().lower().rstrip("/")
             if not origin:
                 return True
-            return origin.startswith(("http://127.0.0.1:", "http://localhost:", "http://127.0.0.1", "http://localhost")) and (
-                origin in {"http://127.0.0.1", "http://localhost"} or origin.startswith(("http://127.0.0.1:", "http://localhost:"))
-            )
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host and origin in {f"http://{host}", f"https://{host}"}:
+                return True
+            extra_raw = os.environ.get("TRIAGETOOL_ALLOWED_ORIGINS", "")
+            if extra_raw:
+                allowed = {o.strip().lower().rstrip("/") for o in extra_raw.split(",") if o.strip()}
+                if origin in allowed:
+                    return True
+            return origin in {"http://127.0.0.1", "http://localhost"} or origin.startswith(("http://127.0.0.1:", "http://localhost:"))
 
         def do_DELETE(self) -> None:  # noqa: N802
             if not self._origin_allowed():
@@ -903,7 +914,18 @@ def serve_gui(
     cfg = default_cfg or RuntimeConfig()
     server = ThreadingHTTPServer((host, port), _make_handler(cfg))
     url = f"http://{host}:{port}"
-    print(f"triagetool GUI running at {url}  (Press Ctrl+C to stop)")
+    print(f"triagetool GUI running at {url}  (Press Ctrl+C to stop)", flush=True)
+
+    def _handle_sigterm(_signum, _frame) -> None:
+        print("\nReceived SIGTERM, stopping triagetool GUI...", flush=True)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+    except (ValueError, OSError):
+        # Not main thread or platform without SIGTERM
+        pass
+
     if open_browser:
         try:
             webbrowser.open(url)
@@ -912,6 +934,6 @@ def serve_gui(
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopping triagetool GUI...")
+        print("\nStopping triagetool GUI...", flush=True)
     finally:
         server.server_close()

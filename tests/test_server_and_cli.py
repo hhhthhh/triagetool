@@ -229,6 +229,47 @@ class TestAuditFixesAndIntegration(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("hello.py", buf.getvalue())
 
+    def test_health_endpoint_allowed_origins_and_env_serve_defaults(self):
+        import os
+
+        with patch.dict(os.environ, {"TRIAGETOOL_HOST": "0.0.0.0", "TRIAGETOOL_PORT": "9090"}, clear=False):
+            parsed = cli.build_parser().parse_args(["serve", "--no-browser"])
+            self.assertEqual(parsed.host, "0.0.0.0")
+            self.assertEqual(parsed.port, 9090)
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = RuntimeConfig(online=False, cache_path=Path(td) / "health.db")
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(cfg))
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                for ep in ("/health", "/api/health"):
+                    h = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{ep}").read().decode())
+                    self.assertEqual(h["status"], "ok")
+                    self.assertIn("version", h)
+
+                # Explicit TRIAGETOOL_ALLOWED_ORIGINS permits reverse-proxied origin while still rejecting others
+                with patch.dict(os.environ, {"TRIAGETOOL_ALLOWED_ORIGINS": "https://triage.corp.local, https://soc.internal:8443"}, clear=False):
+                    ok_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/clients",
+                        data=json.dumps({"name": "ProxyClient"}).encode(),
+                        headers={"Content-Type": "application/json", "Origin": "https://triage.corp.local"},
+                    )
+                    res = json.loads(urllib.request.urlopen(ok_req).read().decode())
+                    self.assertTrue(res["ok"])
+
+                    bad_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/clients",
+                        data=json.dumps({"name": "EvilClient"}).encode(),
+                        headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(bad_req)
+                    self.assertEqual(ctx.exception.code, 403)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -341,6 +341,55 @@ class TestSandboxAndRichIntel(unittest.TestCase):
         self.assertEqual(rep["artifacts"][0]["detonation"]["engine"], "sandbox_docker")
         self.assertIsNone(rep["artifacts"][1]["detonation"])
 
+    def test_dood_host_path_translation_explicit_auto_and_unmapped_error(self):
+        import os
+        import triagetool.sandbox as sb
+
+        with tempfile.TemporaryDirectory() as td:
+            sb_root = Path(td) / "sandbox"
+            sample_dir = sb_root / "triagetool_sb_123" / "sample"
+            sample_dir.mkdir(parents=True)
+
+            # 1. Explicit TRIAGETOOL_SANDBOX_HOST_TMPDIR override maps relative path cleanly
+            with patch.dict(
+                os.environ,
+                {
+                    "TRIAGETOOL_SANDBOX_TMPDIR": str(sb_root),
+                    "TRIAGETOOL_SANDBOX_HOST_TMPDIR": "/srv/host/triagetool-sandbox",
+                },
+                clear=False,
+            ):
+                mapped = sb._to_docker_host_path(sample_dir)
+                self.assertEqual(mapped, "/srv/host/triagetool-sandbox/triagetool_sb_123/sample")
+
+            # 2. Inside container without explicit override: auto-maps longest matching mount (named volume or bind)
+            fake_mounts = [
+                {"Type": "volume", "Source": "/var/lib/docker/volumes/triagetool_data/_data", "Destination": str(Path(td))},
+                {"Type": "volume", "Source": "/var/lib/docker/volumes/triagetool_sandbox/_data", "Destination": str(sb_root)},
+            ]
+            with patch.dict(
+                os.environ,
+                {"TRIAGETOOL_SANDBOX_TMPDIR": str(sb_root), "TRIAGETOOL_SANDBOX_HOST_TMPDIR": ""},
+                clear=False,
+            ), patch("triagetool.sandbox._running_in_docker", return_value=True), \
+               patch("triagetool.sandbox._self_container_mounts", return_value=fake_mounts):
+                mapped_auto = sb._to_docker_host_path(sample_dir)
+                self.assertEqual(
+                    mapped_auto,
+                    "/var/lib/docker/volumes/triagetool_sandbox/_data/triagetool_sb_123/sample",
+                )
+
+            # 3. Inside container with NO shared mount and NO override raises clear actionable error
+            with patch.dict(
+                os.environ,
+                {"TRIAGETOOL_SANDBOX_TMPDIR": str(sb_root), "TRIAGETOOL_SANDBOX_HOST_TMPDIR": ""},
+                clear=False,
+            ), patch("triagetool.sandbox._running_in_docker", return_value=True), \
+               patch("triagetool.sandbox._self_container_mounts", return_value=[]):
+                with self.assertRaises(RuntimeError) as ctx:
+                    sb._to_docker_host_path(sample_dir)
+                self.assertIn("TRIAGETOOL_SANDBOX_HOST_TMPDIR", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

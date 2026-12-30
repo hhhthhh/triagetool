@@ -22,11 +22,16 @@ import urllib.request
 
 
 def main() -> int:
-    if len(sys.argv) < 4:
+    if len(sys.argv) == 3:
+        alert_file = sys.argv[1]
+        api_key = ""
+        hook_url = sys.argv[2]
+    elif len(sys.argv) >= 4:
+        alert_file = sys.argv[1]
+        api_key = sys.argv[2]
+        hook_url = sys.argv[3]
+    else:
         return 1
-    alert_file = sys.argv[1]
-    api_key = sys.argv[2]
-    hook_url = sys.argv[3]
 
     with open(alert_file, "r", encoding="utf-8", errors="replace") as fh:
         alert = json.load(fh)

@@ -352,8 +352,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     # serve (GUI)
     p_serve = sub.add_parser("serve", help="Launch the local web GUI.")
-    p_serve.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
-    p_serve.add_argument("--port", type=int, default=8765, help="Port (default: 8765).")
+    default_host = os.environ.get("TRIAGETOOL_HOST", "127.0.0.1")
+    try:
+        default_port = int(os.environ.get("TRIAGETOOL_PORT", "8765"))
+    except ValueError:
+        default_port = 8765
+    p_serve.add_argument("--host", default=default_host, help="Bind address (default: 127.0.0.1 or TRIAGETOOL_HOST).")
+    p_serve.add_argument("--port", type=int, default=default_port, help="Port (default: 8765 or TRIAGETOOL_PORT).")
     p_serve.add_argument("--no-browser", action="store_true", help="Do not auto-open the browser.")
     p_serve.add_argument("--online", action="store_true", help="Default GUI toggle for online lookups (ON by default).")
     p_serve.add_argument("--offline", action="store_true", help="Default GUI toggle to offline mode.")

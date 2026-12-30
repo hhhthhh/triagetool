@@ -1,0 +1,114 @@
+# Primary Docker Compose deployment for triagetool.
+#
+# Quick start (Web GUI + CLI plugins + local Docker/Wine/FakeNet sandboxes):
+#   docker compose up -d --build
+#
+# Optional: pre-build all 3 local sandbox images in one shot (otherwise built on demand from the GUI):
+#   docker compose --profile sandbox-build build
+#
+# Optional: also launch a local Ollama container for 100% offline AI summaries:
+#   LLM_PROVIDER=ollama LLM_BASE_URL=http://ollama:11434 docker compose --profile ollama up -d --build
+#
+# Also compatible with Portainer -> Stacks -> Add stack -> Repository (Git) using Compose path `docker-compose.yml`.
+
+services:
+  triagetool:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${TRIAGETOOL_IMAGE:-triagetool:latest}
+    container_name: triagetool
+    restart: unless-stopped
+    ports:
+      - "${TRIAGETOOL_BIND_IP:-0.0.0.0}:${TRIAGETOOL_PORT:-8765}:8765"
+    environment:
+      TRIAGETOOL_HOST: "0.0.0.0"
+      TRIAGETOOL_PORT: "8765"
+      # Comma-separated browser origins when served behind a reverse proxy (e.g. https://triage.example.local)
+      TRIAGETOOL_ALLOWED_ORIGINS: "${TRIAGETOOL_ALLOWED_ORIGINS:-}"
+      # Optional shared token for POST /api/integrations/wazuh
+      TRIAGETOOL_WAZUH_TOKEN: "${TRIAGETOOL_WAZUH_TOKEN:-}"
+      # Optional explicit host path for sibling sandbox bind mounts (auto-detected from /data/sandbox volume if blank)
+      TRIAGETOOL_SANDBOX_HOST_TMPDIR: "${TRIAGETOOL_SANDBOX_HOST_TMPDIR:-}"
+      # Optional sandbox image overrides
+      TRIAGETOOL_SANDBOX_LINUX_IMAGE: "${TRIAGETOOL_SANDBOX_LINUX_IMAGE:-triagetool-sandbox-linux:latest}"
+      TRIAGETOOL_SANDBOX_WINE_IMAGE: "${TRIAGETOOL_SANDBOX_WINE_IMAGE:-triagetool-sandbox-wine:latest}"
+      TRIAGETOOL_SANDBOX_PCAP_IMAGE: "${TRIAGETOOL_SANDBOX_PCAP_IMAGE:-triagetool-sandbox-pcap:latest}"
+      # Optional threat-intel & cloud-sandbox API keys (can also be configured in the GUI)
+      VT_API_KEY: "${VT_API_KEY:-}"
+      ABUSECH_AUTH_KEY: "${ABUSECH_AUTH_KEY:-}"
+      ABUSEIPDB_API_KEY: "${ABUSEIPDB_API_KEY:-}"
+      OTX_API_KEY: "${OTX_API_KEY:-}"
+      URLSCAN_API_KEY: "${URLSCAN_API_KEY:-}"
+      HYBRID_ANALYSIS_API_KEY: "${HYBRID_ANALYSIS_API_KEY:-}"
+      TRIAGE_API_KEY: "${TRIAGE_API_KEY:-}"
+      # Optional MISP & outbound alert webhook
+      MISP_URL: "${MISP_URL:-}"
+      MISP_API_KEY: "${MISP_API_KEY:-}"
+      TRIAGETOOL_WEBHOOK_URL: "${TRIAGETOOL_WEBHOOK_URL:-}"
+      # Optional AI semantic summary (Ollama / Gemini / OpenAI / Anthropic)
+      LLM_PROVIDER: "${LLM_PROVIDER:-auto}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-http://host.docker.internal:11434}"
+      LLM_MODEL: "${LLM_MODEL:-llama3.2}"
+    volumes:
+      # Persistent SQLite DB, API keys config, calibration weights, PCAPs, custom YARA rules, and plugins
+      - triagetool_data:/data
+      # Dedicated staging volume for sibling sandbox containers (auto-mapped via Docker inspect)
+      - triagetool_sandbox:/data/sandbox
+      # Host Docker socket for local hardened Linux/Wine/FakeNet sandbox detonation (remove for cloud-only mode)
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # Optional build-only helper services for local sandbox images.
+  # Run: docker compose --profile sandbox-build build
+  # ---------------------------------------------------------------------------
+  sandbox-linux:
+    profiles: ["sandbox-build"]
+    build:
+      context: ./triagetool/sandboxes
+      dockerfile: Dockerfile.linux
+    image: ${TRIAGETOOL_SANDBOX_LINUX_IMAGE:-triagetool-sandbox-linux:latest}
+    entrypoint: ["/bin/true"]
+
+  sandbox-wine:
+    profiles: ["sandbox-build"]
+    platform: linux/amd64
+    build:
+      context: ./triagetool/sandboxes
+      dockerfile: Dockerfile.wine
+    image: ${TRIAGETOOL_SANDBOX_WINE_IMAGE:-triagetool-sandbox-wine:latest}
+    entrypoint: ["/bin/true"]
+
+  sandbox-pcap:
+    profiles: ["sandbox-build"]
+    build:
+      context: ./triagetool/sandboxes
+      dockerfile: Dockerfile.pcap
+    image: ${TRIAGETOOL_SANDBOX_PCAP_IMAGE:-triagetool-sandbox-pcap:latest}
+    entrypoint: ["/bin/true"]
+
+  # ---------------------------------------------------------------------------
+  # Optional local Ollama sidecar for 100% offline AI semantic analysis.
+  # Run: LLM_PROVIDER=ollama LLM_BASE_URL=http://ollama:11434 docker compose --profile ollama up -d
+  # ---------------------------------------------------------------------------
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    container_name: triagetool-ollama
+    restart: unless-stopped
+    volumes:
+      - triagetool_ollama:/root/.ollama
+
+volumes:
+  triagetool_data:
+  triagetool_sandbox:
+  triagetool_ollama:

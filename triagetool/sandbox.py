@@ -326,6 +326,110 @@ def _ensure_docker_daemon() -> str:
 
 
 _SANDBOX_STATUS_CACHE: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
+_SELF_MOUNTS_CACHE: Tuple[float, Optional[List[Dict[str, Any]]]] = (0.0, None)
+
+
+def _running_in_docker() -> bool:
+    """Detect whether triagetool itself is executing inside a container."""
+    return Path("/.dockerenv").exists() or os.environ.get("TRIAGETOOL_IN_CONTAINER", "").strip() == "1"
+
+
+def _detect_self_container_id() -> Optional[str]:
+    """Best-effort detection of our own container ID when running Docker-out-of-Docker (DooD)."""
+    for proc_file, pattern in (
+        (Path("/proc/self/mountinfo"), r"/docker/containers/([0-9a-f]{12,64})/"),
+        (Path("/proc/self/cgroup"), r"(?:docker[-/]|containers/)([0-9a-f]{12,64})"),
+    ):
+        try:
+            if proc_file.is_file():
+                txt = proc_file.read_text(encoding="utf-8", errors="ignore")
+                m = re.search(pattern, txt)
+                if m:
+                    return m.group(1)
+        except OSError:
+            pass
+    host = (os.environ.get("HOSTNAME") or "").strip()
+    if re.fullmatch(r"[0-9a-f]{12,64}", host):
+        return host
+    return host or None
+
+
+def _self_container_mounts(*, force_refresh: bool = False) -> List[Dict[str, Any]]:
+    """Inspect this container's mounts via Docker socket so sibling containers get real host paths."""
+    global _SELF_MOUNTS_CACHE
+    now = time.time()
+    ts, cached = _SELF_MOUNTS_CACHE
+    if not force_refresh and cached is not None and (now - ts) < 60.0:
+        return list(cached)
+    if not shutil.which("docker"):
+        return []
+    cid = _detect_self_container_id()
+    if not cid:
+        return []
+    try:
+        proc = subprocess.run(
+            ["docker", "inspect", cid, "--format", "{{json .Mounts}}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        mounts = json.loads(proc.stdout.strip())
+        if isinstance(mounts, list):
+            _SELF_MOUNTS_CACHE = (now, mounts)
+            return list(mounts)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    return []
+
+
+def _resolve_container_host_path(container_path: Path) -> Optional[str]:
+    """Map an in-container path to its host daemon path using this container's Docker mounts."""
+    target = Path(container_path).resolve()
+    mounts = [m for m in _self_container_mounts() if isinstance(m, dict) and m.get("Destination") and m.get("Source")]
+    mounts.sort(key=lambda m: len(str(m["Destination"])), reverse=True)
+    for m in mounts:
+        dest = Path(str(m["Destination"])).resolve()
+        try:
+            rel = target.relative_to(dest)
+        except ValueError:
+            continue
+        source = Path(str(m["Source"]))
+        return str(source if str(rel) == "." else (source / rel))
+    return None
+
+
+def _to_docker_host_path(container_path: Path) -> str:
+    """Translate a local staging path into the path the host Docker daemon should bind-mount.
+
+    When triagetool runs natively on the host, returns ``str(container_path)`` unchanged.
+    When triagetool runs inside a container (Docker Compose / Portainer) talking to the
+    host ``/var/run/docker.sock``, maps ``TRIAGETOOL_SANDBOX_TMPDIR`` using either the
+    explicit ``TRIAGETOOL_SANDBOX_HOST_TMPDIR`` override or automatic ``docker inspect``
+    mount discovery (supporting both bind mounts and named volumes).
+    """
+    explicit_host = (os.environ.get("TRIAGETOOL_SANDBOX_HOST_TMPDIR") or "").strip()
+    if explicit_host:
+        root = _sandbox_temp_root().resolve()
+        target = Path(container_path).resolve()
+        try:
+            rel = target.relative_to(root)
+            return str(Path(explicit_host) if str(rel) == "." else (Path(explicit_host) / rel))
+        except ValueError:
+            pass
+    if not _running_in_docker():
+        return str(container_path)
+    mapped = _resolve_container_host_path(container_path)
+    if mapped:
+        return mapped
+    raise RuntimeError(
+        f"triagetool is running inside a container, but '{_sandbox_temp_root()}' is not backed by a "
+        "shared Docker volume or bind mount and TRIAGETOOL_SANDBOX_HOST_TMPDIR is not set. "
+        "Mount a volume at /data/sandbox (or set TRIAGETOOL_SANDBOX_HOST_TMPDIR) so sibling "
+        "sandbox containers can access staged samples."
+    )
 
 
 def sandbox_status(cfg: Optional[RuntimeConfig] = None, *, force_refresh: bool = False) -> Dict[str, Any]:
@@ -346,10 +450,19 @@ def sandbox_status(cfg: Optional[RuntimeConfig] = None, *, force_refresh: bool =
         docker_ok = True
     except RuntimeError:
         pass
+    in_container = _running_in_docker()
+    sandbox_host_dir: Optional[str] = None
+    if in_container and docker_ok:
+        try:
+            sandbox_host_dir = _to_docker_host_path(_sandbox_temp_root())
+        except RuntimeError:
+            sandbox_host_dir = None
     kvm_ok = os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)
     res = {
         "docker_running": docker_ok,
         "docker_version": docker_ver,
+        "in_container": in_container,
+        "sandbox_host_tmpdir": sandbox_host_dir,
         "linux_image": DOCKER_LINUX_IMAGE,
         "linux_image_ready": _docker_image_exists(DOCKER_LINUX_IMAGE) if docker_ok else False,
         "fallback_image_ready": _docker_image_exists(DOCKER_SANDBOX_IMAGE) if docker_ok else False,
@@ -570,7 +683,9 @@ class _ZeroEgressPcapSidecar:
         # Point malware container DNS at TEST-NET-2 so Docker's 127.0.0.11 stub never swallows queries
         self.resolv_file.write_text("nameserver 198.51.100.1\n", encoding="utf-8")
         os.chmod(self.resolv_file, 0o444)
-        self.extra_flags = ["-v", f"{self.resolv_file}:/etc/resolv.conf:ro"]
+        host_resolv = _to_docker_host_path(self.resolv_file)
+        host_pcap_dir = _to_docker_host_path(self.pcap_dir)
+        self.extra_flags = ["-v", f"{host_resolv}:/etc/resolv.conf:ro"]
         net = subprocess.run(
             ["docker", "network", "create", "--internal", self.net_name],
             capture_output=True, text=True, timeout=10, check=False,
@@ -587,7 +702,7 @@ class _ZeroEgressPcapSidecar:
                 "--dns", "127.0.0.1",
                 "--memory=192m", "--memory-swap=192m",
                 "--pids-limit=96",
-                "-v", f"{self.pcap_dir}:/pcap:rw",
+                "-v", f"{host_pcap_dir}:/pcap:rw",
                 DOCKER_PCAP_IMAGE,
                 "/bin/sh", "-c",
                 "if [ -x /opt/start_fakenet.sh ]; then exec /opt/start_fakenet.sh; else python3 /opt/sinkhole.py & exec tcpdump -i any -s 0 -U -w /pcap/capture.pcap; fi",
@@ -788,12 +903,13 @@ def detonate_docker(
         os.chmod(sample_dir, 0o555)
         os.chmod(target, 0o555 if runtime_kind.startswith("elf") else 0o444)
 
+        host_sample_dir = _to_docker_host_path(sample_dir)
         stdout, stderr, returncode, timed_out, pcap_info, fakenet_info = _run_hardened_container(
             cname,
             td_path,
             filename,
             lambda net_flag: build_docker_sandbox_cmd(
-                cname, str(sample_dir), inner_cmd, image=image, network_flag=net_flag,
+                cname, host_sample_dir, inner_cmd, image=image, network_flag=net_flag,
                 linger_seconds=5 if capture_pcap else 0,
             ),
             timeout=timeout,
@@ -953,12 +1069,13 @@ def detonate_wine(
         os.chmod(sample_dir, 0o555)
         os.chmod(target, 0o444)
 
+        host_sample_dir = _to_docker_host_path(sample_dir)
         stdout, stderr, returncode, timed_out, pcap_info, fakenet_info = _run_hardened_container(
             cname,
             td_path,
             filename,
             lambda net_flag: build_wine_sandbox_cmd(
-                cname, str(sample_dir), wine_cmd, image=DOCKER_WINE_IMAGE, network_flag=net_flag,
+                cname, host_sample_dir, wine_cmd, image=DOCKER_WINE_IMAGE, network_flag=net_flag,
                 linger_seconds=5 if capture_pcap else 0,
             ),
             timeout=timeout,

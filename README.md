@@ -122,6 +122,21 @@ docker build -t triagetool-sandbox-pcap:latest  -f triagetool/sandboxes/Dockerfi
 ```
 See [triagetool/sandboxes/QEMU_SETUP.md](triagetool/sandboxes/QEMU_SETUP.md) for optional full-VM QEMU/KVM detonation.
 
+### 4. Deploy with Docker Compose or Portainer
+Run the full Web GUI, CLI inspection plugins (`file`, `readelf`, `pdfinfo`, `exiftool`, `7z`, `dig`, `whois`, `yara`), and local Docker/Wine/FakeNet sandboxes in a container:
+```bash
+# Build and start triagetool on http://localhost:8765
+docker compose up -d --build
+
+# Optional: pre-build all 3 local sandbox images (otherwise built on demand from the GUI)
+docker compose --profile sandbox-build build
+
+# Optional: include a local Ollama sidecar for 100% offline AI summaries
+LLM_PROVIDER=ollama LLM_BASE_URL=http://ollama:11434 docker compose --profile ollama up -d --build
+```
+
+For **Portainer** deployments — including **Git Repository Stacks**, **Web Editor (prebuilt image)**, **Hardened (no Docker socket / non-root / read-only)**, and **Portainer App Templates (`deploy/portainer/templates.json`)** — see [deploy/portainer/README.md](deploy/portainer/README.md).
+
 ---
 
 ## Optional Free Integrations

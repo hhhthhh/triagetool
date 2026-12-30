@@ -1,0 +1,17 @@
+# Zero-egress Simulated Internet (FakeNet/INetSim) + PCAP capture sidecar for triagetool.
+# Runs ONLY on an ephemeral `docker network create --internal` bridge (zero internet/LAN egress).
+FROM alpine:3.20
+
+LABEL org.opencontainers.image.title="triagetool-sandbox-pcap" \
+      org.opencontainers.image.description="Zero-egress FakeNet/INetSim simulator and PCAP capture sidecar for triagetool"
+
+RUN apk add --no-cache tcpdump python3 iptables iproute2 openssl && \
+    openssl req -x509 -newkey rsa:2048 -nodes \
+      -keyout /opt/fakenet.key -out /opt/fakenet.crt \
+      -days 3650 -subj "/CN=fakenet.local/O=triagetool" 2>/dev/null
+
+COPY sinkhole.py /opt/sinkhole.py
+COPY start_fakenet.sh /opt/start_fakenet.sh
+RUN chmod +x /opt/sinkhole.py /opt/start_fakenet.sh
+
+WORKDIR /tmp

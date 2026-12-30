@@ -1,7 +1,11 @@
 # Hardened headless Wine sandbox image for triagetool.
 # Executes Windows PE (.exe, .dll) and Windows scripts (.bat, .cmd, .vbs, .wsf, .ps1)
 # inside a networkless, read-only Linux container with API/syscall tracing.
+# Note: On ARM64 hosts, build with `--platform=linux/amd64` (i386/wine32 packages require x86_64).
 FROM debian:bookworm-slim
+
+LABEL org.opencontainers.image.title="triagetool-sandbox-wine" \
+      org.opencontainers.image.description="Hardened headless Wine sandbox for Windows PE and script detonation in triagetool"
 
 ENV DEBIAN_FRONTEND=noninteractive
 

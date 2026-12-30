@@ -23,6 +23,7 @@ secrets.json
 
 # Captured network traffic, exported reports, and evidence bundles
 *.pcap
+!Dockerfile.pcap
 *.pcapng
 *_evidence.zip
 *.triage.html

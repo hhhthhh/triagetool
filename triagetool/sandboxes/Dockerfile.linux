@@ -4,6 +4,9 @@
 # plus Python, shell, and Node.js scripts.
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="triagetool-sandbox-linux" \
+      org.opencontainers.image.description="Hardened multi-arch Linux ELF and script detonation sandbox for triagetool"
+
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import threading
 from typing import Any, Dict, List, Optional
 
 from .config import RuntimeConfig, category_weight
@@ -20,8 +21,10 @@ from .scoring.engine import (
 from .storage import HistoryStore
 
 _SHA256_RE = re.compile(r"\b([a-fA-F0-9]{64})\b")
+_MD5_LABELED_RE = re.compile(r"(?i)\bMD5=([a-f0-9]{32})\b")
 _MD5_RE = re.compile(r"\b([a-fA-F0-9]{32})\b")
 _URL_RE = re.compile(r"https?://[^\s'\"<>]{4,220}", re.IGNORECASE)
+_WAZUH_CASE_LOCK = threading.Lock()
 
 
 _LAN_NETS = (
@@ -83,20 +86,23 @@ def parse_wazuh_alert(alert: Dict[str, Any]) -> Dict[str, Any]:
     full_log = str(alert.get("full_log") or "").strip()
     timestamp = str(alert.get("timestamp") or "").strip()
 
-    # Extract hashes (FIM syscheck or Sysmon Hashes="SHA256=...,MD5=...")
-    hash_blob = " ".join(
-        str(x)
-        for x in (
-            syscheck.get("sha256_after") or "",
-            syscheck.get("md5_after") or "",
-            evdata.get("hashes") or "",
-        )
-        if x
-    )
-    sha256_m = _SHA256_RE.search(hash_blob)
-    sha256 = sha256_m.group(1).lower() if sha256_m else ""
-    md5_m = _MD5_RE.search(hash_blob.replace(sha256, "")) if hash_blob else None
-    md5 = md5_m.group(1).lower() if md5_m else ""
+    # Extract hashes (FIM syscheck or Sysmon Hashes="SHA256=...,MD5=...,IMPHASH=...")
+    sys_hashes = str(evdata.get("hashes") or "")
+    sha256 = str(syscheck.get("sha256_after") or "").strip().lower()
+    if not _SHA256_RE.fullmatch(sha256):
+        sha256_m = _SHA256_RE.search(sys_hashes)
+        sha256 = sha256_m.group(1).lower() if sha256_m else ""
+
+    md5 = str(syscheck.get("md5_after") or "").strip().lower()
+    if not _MD5_RE.fullmatch(md5):
+        md5_m = _MD5_LABELED_RE.search(sys_hashes)
+        if md5_m:
+            md5 = md5_m.group(1).lower()
+        elif "=" not in sys_hashes:
+            bare = _MD5_RE.search(sys_hashes)
+            md5 = bare.group(1).lower() if bare else ""
+        else:
+            md5 = ""
 
     # Extract network indicators (Sysmon Event 3/22 + generic data fields)
     raw_ips = [
@@ -262,60 +268,62 @@ def ingest_wazuh_alert(
     linked_case: Optional[Dict[str, Any]] = None
     should_case = bool(case_id) or (auto_case and (parsed["rule_level"] >= 7 or float(rd.get("risk_score", 0.0)) >= 6.0))
     if should_case:
-        target_cid = case_id
-        if not target_cid:
-            # Reuse an existing OPEN/INVESTIGATING case for this agent if present
-            for existing_c in store.list_cases(client_id=cid):
-                if existing_c.get("status") in {"OPEN", "INVESTIGATING"} and parsed["agent_name"].lower() in str(existing_c.get("title", "")).lower():
-                    target_cid = int(existing_c["id"])
-                    break
-        if target_cid:
-            if hid:
-                store.add_scan_to_case(target_cid, hid)
-            linked_case = store.get_case(target_cid)
-        else:
-            sev = "CRITICAL" if parsed["rule_level"] >= 12 or float(rd.get("risk_score", 0.0)) >= 9.0 else (
-                "HIGH" if parsed["rule_level"] >= 10 or float(rd.get("risk_score", 0.0)) >= 7.0 else "MEDIUM"
-            )
-            linked_case = store.create_case(
-                f"Wazuh: {parsed['agent_name']} — {parsed['rule_description'][:70]}",
-                client_id=cid,
-                client_name=cname,
-                severity=sev,
-                notes=f"Auto-created from Wazuh Rule {parsed['rule_id']} (level {parsed['rule_level']}).",
-                history_ids=[hid] if hid else [],
-                template="malware_endpoint",
-            )
+        agent_prefix = f"wazuh: {parsed['agent_name'].lower()} "
+        with _WAZUH_CASE_LOCK:
+            target_cid = case_id
+            if not target_cid:
+                # Reuse an existing OPEN/INVESTIGATING case for this exact agent name
+                for existing_c in store.list_cases(client_id=cid):
+                    if existing_c.get("status") in {"OPEN", "INVESTIGATING"} and str(existing_c.get("title", "")).lower().startswith(agent_prefix):
+                        target_cid = int(existing_c["id"])
+                        break
+            if target_cid:
+                if hid:
+                    store.add_scan_to_case(target_cid, hid)
+                linked_case = store.get_case(target_cid)
+            else:
+                sev = "CRITICAL" if parsed["rule_level"] >= 12 or float(rd.get("risk_score", 0.0)) >= 9.0 else (
+                    "HIGH" if parsed["rule_level"] >= 10 or float(rd.get("risk_score", 0.0)) >= 7.0 else "MEDIUM"
+                )
+                linked_case = store.create_case(
+                    f"Wazuh: {parsed['agent_name']} — {parsed['rule_description'][:70]}",
+                    client_id=cid,
+                    client_name=cname,
+                    severity=sev,
+                    notes=f"Auto-created from Wazuh Rule {parsed['rule_id']} (level {parsed['rule_level']}).",
+                    history_ids=[hid] if hid else [],
+                    template="malware_endpoint",
+                )
 
-        if linked_case:
-            lcid = int(linked_case["id"])
-            existing_assets = {(a["asset_type"].lower(), a["identifier"].lower()) for a in (linked_case.get("assets") or [])}
-            if parsed["agent_name"] and ("host", parsed["agent_name"].lower()) not in existing_assets:
-                store.add_case_asset(
+            if linked_case:
+                lcid = int(linked_case["id"])
+                existing_assets = {(a["asset_type"].lower(), a["identifier"].lower()) for a in (linked_case.get("assets") or [])}
+                if parsed["agent_name"] and ("host", parsed["agent_name"].lower()) not in existing_assets:
+                    store.add_case_asset(
+                        lcid,
+                        parsed["agent_name"],
+                        asset_type="host",
+                        criticality="high" if parsed["rule_level"] >= 10 else "standard",
+                        notes=f"Wazuh agent #{parsed['agent_id']} ({parsed['agent_ip'] or 'no IP'}) — Rule {parsed['rule_id']}",
+                    )
+                if parsed["username"] and ("user", parsed["username"].lower()) not in existing_assets:
+                    is_admin = any(k in parsed["username"].lower() for k in ("admin", "system", "root"))
+                    store.add_case_asset(
+                        lcid,
+                        parsed["username"],
+                        asset_type="user",
+                        privilege="admin" if is_admin else "standard",
+                        notes=f"Observed on {parsed['agent_name']} (Sysmon/Windows)",
+                    )
+                detail_bits = [x for x in (parsed["image"], parsed["command_line"][:160], parsed["sha256"][:16]) if x]
+                linked_case = store.add_case_timeline_event(
                     lcid,
-                    parsed["agent_name"],
-                    asset_type="host",
-                    criticality="high" if parsed["rule_level"] >= 10 else "standard",
-                    notes=f"Wazuh agent #{parsed['agent_id']} ({parsed['agent_ip'] or 'no IP'}) — Rule {parsed['rule_id']}",
+                    f"Wazuh Rule {parsed['rule_id']} (lvl {parsed['rule_level']}): {parsed['rule_description'][:100]}",
+                    phase="detection",
+                    details=" | ".join(detail_bits),
+                    event_time=parsed["timestamp"] or None,
+                    actor="wazuh",
                 )
-            if parsed["username"] and ("user", parsed["username"].lower()) not in existing_assets:
-                is_admin = any(k in parsed["username"].lower() for k in ("admin", "system", "root"))
-                store.add_case_asset(
-                    lcid,
-                    parsed["username"],
-                    asset_type="user",
-                    privilege="admin" if is_admin else "standard",
-                    notes=f"Observed on {parsed['agent_name']} (Sysmon/Windows)",
-                )
-            detail_bits = [x for x in (parsed["image"], parsed["command_line"][:160], parsed["sha256"][:16]) if x]
-            linked_case = store.add_case_timeline_event(
-                lcid,
-                f"Wazuh Rule {parsed['rule_id']} (lvl {parsed['rule_level']}): {parsed['rule_description'][:100]}",
-                phase="detection",
-                details=" | ".join(detail_bits),
-                event_time=parsed["timestamp"] or None,
-                actor="wazuh",
-            )
 
     return {
         "ok": True,
