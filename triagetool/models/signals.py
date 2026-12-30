@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 SCHEMA_VERSION = "1.1"
 
 VALID_ARTIFACT_TYPES = {
-    "email", "binary", "script", "url", "domain", "ip", "hash", "archive", "document", "pcap", "unknown"
+    "email", "binary", "script", "url", "domain", "ip", "hash", "archive", "document", "pcap", "command", "process", "file", "unknown"
 }
 VALID_CATEGORIES = {
     "reputation", "authentication", "static_analysis", "behavioral", "semantic_ai", "anomaly"

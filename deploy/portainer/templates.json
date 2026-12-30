@@ -38,6 +38,13 @@
           "preset": false
         },
         {
+          "name": "WAZUH_IGNORED_RULES",
+          "label": "Wazuh Ignored Rule IDs (optional)",
+          "default": "",
+          "description": "Comma-separated noisy Wazuh rule IDs to suppress at ingest (e.g. 510,516).",
+          "preset": false
+        },
+        {
           "name": "VT_API_KEY",
           "label": "VirusTotal API Key (optional)",
           "default": "",
@@ -174,6 +181,13 @@
           "label": "Wazuh Webhook Token (optional)",
           "default": "",
           "description": "Shared secret required on POST /api/integrations/wazuh when set.",
+          "preset": false
+        },
+        {
+          "name": "WAZUH_IGNORED_RULES",
+          "label": "Wazuh Ignored Rule IDs (optional)",
+          "default": "",
+          "description": "Comma-separated noisy Wazuh rule IDs to suppress at ingest (e.g. 510,516).",
           "preset": false
         },
         {

@@ -83,14 +83,31 @@ def build_scan_evidence_zip(rd: Dict[str, Any]) -> Tuple[bytes, str]:
 
 
 def build_case_evidence_zip(case: Dict[str, Any]) -> Tuple[bytes, str]:
-    """Package an entire Incident Case (brief + all linked scan reports, rules, PCAPs & MANIFEST.txt)."""
+    """Package an entire Incident Case (brief + raw SIEM evidence + linked scan reports, rules, PCAPs & MANIFEST.txt)."""
     buf = io.BytesIO()
     manifest: List[Tuple[str, int, str]] = []
     title = str(case.get("title") or f"case_{case.get('id', '0')}")
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         _add_file(zf, manifest, "case_brief.html", to_case_brief_html(case).encode("utf-8"))
-        case_meta = {k: v for k, v in case.items() if k != "scans"}
+
+        # Export unmodified raw SIEM alert payloads under raw_evidence/ (separate from scored artifacts/)
+        events_meta: List[Dict[str, Any]] = []
+        for idx, ev in enumerate(case.get("events") or [], 1):
+            rule_slug = _safe_slug(str(ev.get("rule_id") or "event"))
+            ev_path = f"raw_evidence/{idx:02d}_rule{rule_slug}_event{ev.get('id', idx)}.json"
+            raw_str = str(ev.get("raw_json") or "{}")
+            try:
+                raw_bytes = json.dumps(json.loads(raw_str), indent=2).encode("utf-8")
+            except json.JSONDecodeError:
+                raw_bytes = raw_str.encode("utf-8", errors="replace")
+            _add_file(zf, manifest, ev_path, raw_bytes)
+            ev_summary = {k: v for k, v in ev.items() if k != "raw_json"}
+            ev_summary["raw_evidence_file"] = ev_path
+            events_meta.append(ev_summary)
+
+        case_meta = {k: v for k, v in case.items() if k not in {"scans", "events"}}
         case_meta["scan_count"] = len(case.get("scans") or [])
+        case_meta["events"] = events_meta
         _add_file(zf, manifest, "case_metadata.json", json.dumps(case_meta, indent=2).encode("utf-8"))
         for idx, sc in enumerate(case.get("scans") or [], 1):
             rep = sc.get("report") or {}

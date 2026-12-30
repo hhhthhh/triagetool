@@ -337,6 +337,51 @@ def to_case_brief_html(case: dict) -> str:
     assets = case.get("assets") or []
     ir_timeline = case.get("timeline") or []
     tasks = case.get("tasks") or []
+    events = case.get("events") or []
+
+    for ev in events:
+        mitre_d = ev.get("mitre") if isinstance(ev.get("mitre"), dict) else {}
+        for mid in (mitre_d.get("id") or []):
+            tid = str(mid).strip()
+            if tid and tid not in all_mitre:
+                all_mitre[tid] = {
+                    "id": tid,
+                    "name": tid,
+                    "url": f"https://attack.mitre.org/techniques/{tid.replace('.', '/')}/",
+                }
+
+    event_rows_list = []
+    for ev in events:
+        occ = int(ev.get("occurrences") or 1)
+        occ_tag = f" <span class='tag'>×{occ}</span>" if occ > 1 else ""
+        host_txt = esc(str(ev.get("agent_name") or "")) + (f" ({esc(str(ev.get('agent_ip')))})" if ev.get("agent_ip") else "")
+        user_txt = esc(
+            f"{ev.get('srcuser')} → {ev.get('dstuser')}"
+            if (ev.get("srcuser") and ev.get("dstuser") and ev.get("srcuser") != ev.get("dstuser"))
+            else str(ev.get("username") or ev.get("srcuser") or ev.get("dstuser") or "—")
+        )
+        ctx_parts = []
+        if ev.get("command_line"):
+            ctx_parts.append(f"<strong>Cmd:</strong> <code>{esc(str(ev['command_line'])[:220])}</code>")
+        if ev.get("file_path"):
+            ctx_parts.append(f"<strong>File:</strong> <code>{esc(str(ev['file_path']))}</code>")
+        if ev.get("rootcheck_title"):
+            ctx_parts.append(f"<strong>Finding:</strong> {esc(str(ev['rootcheck_title']))}")
+        if ev.get("full_log"):
+            ctx_parts.append(f"<div class='muted' style='margin-top:3px;'>{esc(str(ev['full_log'])[:220])}</div>")
+        event_rows_list.append(
+            f"<tr><td><code>{esc(str(ev.get('last_seen') or ''))}</code>{occ_tag}</td>"
+            f"<td><strong>{host_txt or '—'}</strong></td>"
+            f"<td>Rule {esc(str(ev.get('rule_id') or '?'))} (L{int(ev.get('rule_level') or 0)})<br><span class='muted'>{esc(str(ev.get('rule_description') or ''))}</span></td>"
+            f"<td>{user_txt}</td>"
+            f"<td>{'<br>'.join(ctx_parts) or '<span class=muted>—</span>'}</td></tr>"
+        )
+    events_section = (
+        f"<section class=\"card\"><h2>SIEM Telemetry Events ({len(events)} unique, {sum(int(e.get('occurrences') or 1) for e in events)} total)</h2>"
+        f"<table><thead><tr><th>Last Seen</th><th>Host</th><th>Rule</th><th>User</th><th>Command / Context / Log</th></tr></thead>"
+        f"<tbody>{''.join(event_rows_list)}</tbody></table></section>"
+        if events else ""
+    )
 
     asset_rows = "".join(
         f"<tr><td><code>{esc(str(a.get('asset_type', '')))}</code></td>"
@@ -409,6 +454,7 @@ th,td{{text-align:left;padding:8px;border-bottom:1px solid #e2e8f0;word-break:br
 <section class="card"><h2>Incident &amp; Response Timeline</h2>
 <table><thead><tr><th>Time (UTC)</th><th>Phase</th><th>Event</th><th>Details</th></tr></thead><tbody>{ir_tl_rows}</tbody></table>
 </section>
+{events_section}
 <section class="card"><h2>Linked Artifacts ({len(scans)})</h2>
 <table><thead><tr><th>Time</th><th>Artifact</th><th>Type</th><th>Risk</th><th>Verdict</th></tr></thead><tbody>{timeline_rows}</tbody></table>
 </section>

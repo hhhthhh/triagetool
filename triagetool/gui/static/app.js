@@ -1997,7 +1997,7 @@ async function loadCasesList() {
         </div>
         <div class="row" style="justify-content:space-between;font-size:11px;color:var(--muted);gap:6px;">
           <span>${escapeHtml(c.severity)} • ${escapeHtml(c.client_name || "Default")}</span>
-          <span>${c.scan_count || 0} scan(s)</span>
+          <span>${c.scan_count || 0} artifact(s)${c.event_count ? ` • ${c.event_count} alert(s)${(c.event_occurrences && c.event_occurrences > c.event_count) ? ` (${c.event_occurrences}×)` : ""}` : ""}</span>
         </div>
       </div>`).join("")
     : `<div class="status-line">No incident cases match this filter.</div>`;
@@ -2031,6 +2031,7 @@ function renderCaseWorkspace(c) {
   box.classList.remove("hidden");
 
   const scans = c.scans || [];
+  const events = c.events || [];
   const assets = c.assets || [];
   const timeline = c.timeline || [];
   const tasks = c.tasks || [];
@@ -2065,6 +2066,59 @@ function renderCaseWorkspace(c) {
         </table>`
       : `<div class="status-line">No artifacts linked yet. Use <strong>Export / More ▾ → + Add to Incident Case</strong> on any scan result.</div>`;
 
+    const eventSection = events.length
+      ? `<div style="margin-bottom:18px;">
+          <div class="metric-label" style="margin-bottom:8px;">SIEM Telemetry &amp; Raw Evidence (${events.length} unique${(c.event_occurrences && c.event_occurrences > events.length) ? ` • ${c.event_occurrences} total occurrences` : ""})</div>
+          <div style="display:grid;gap:10px;">
+            ${events.map(ev => {
+              const occ = Number(ev.occurrences || 1);
+              const lvl = Number(ev.rule_level || 0);
+              const lvlColor = lvl >= 12 ? "#fca5a5" : (lvl >= 10 ? "#fdba74" : (lvl >= 7 ? "#fde68a" : "#93c5fd"));
+              const mitreIds = (ev.mitre && Array.isArray(ev.mitre.id)) ? ev.mitre.id : [];
+              const groups = Array.isArray(ev.rule_groups) ? ev.rule_groups : [];
+              const userDisp = (ev.srcuser && ev.dstuser && ev.srcuser !== ev.dstuser)
+                ? `${ev.srcuser} → ${ev.dstuser}`
+                : (ev.username || ev.srcuser || ev.dstuser || "");
+              const hostDisp = ev.agent_name + (ev.agent_ip ? ` (${ev.agent_ip})` : "") + (ev.agent_id ? ` #${ev.agent_id}` : "");
+              const netDisp = (ev.srcip || ev.dstip) ? `${ev.srcip || "?"} → ${ev.dstip || "?"}` : "";
+              return `
+                <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:11px 12px;display:grid;gap:6px;">
+                  <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <div class="row" style="gap:6px;flex-wrap:wrap;">
+                      <span class="pill" style="font-size:11px;color:${lvlColor};border-color:${lvlColor}55;">Rule ${escapeHtml(ev.rule_id || "?")} • Lvl ${lvl}</span>
+                      ${occ > 1 ? `<span class="pill" style="font-size:11px;color:#fde68a;border-color:rgba(250,204,21,0.45);">×${occ} occurrences</span>` : ""}
+                      <strong style="font-size:13px;">${escapeHtml(ev.rule_description || "Wazuh Alert")}</strong>
+                    </div>
+                    <div class="row" style="gap:6px;">
+                      <button class="secondary" type="button" style="padding:3px 9px;font-size:11px;color:#93c5fd;" onclick="openRawEventModal(${c.id},${ev.id})">View Raw JSON</button>
+                      <a class="pill" style="text-decoration:none;font-size:11px;padding:3px 8px;color:#86efac;" href="/api/cases/${c.id}/events/${ev.id}/raw?download=1">⬇ JSON</a>
+                      <button class="secondary" type="button" style="padding:2px 7px;font-size:11px;" title="Remove event" onclick="deleteCaseEvent(${c.id},${ev.id})">×</button>
+                    </div>
+                  </div>
+                  <div class="row" style="gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);">
+                    <span><strong>Host:</strong> <code style="color:var(--text);">${escapeHtml(hostDisp || "—")}</code></span>
+                    ${userDisp ? `<span><strong>User:</strong> <code style="color:var(--text);">${escapeHtml(userDisp)}</code></span>` : ""}
+                    ${netDisp ? `<span><strong>Network:</strong> <code style="color:var(--text);">${escapeHtml(netDisp)}</code></span>` : ""}
+                    <span><strong>Last seen:</strong> <code>${escapeHtml(ev.last_seen || "—")}</code>${occ > 1 && ev.first_seen ? ` (first: <code>${escapeHtml(ev.first_seen)}</code>)` : ""}</span>
+                  </div>
+                  ${ev.command_line ? `<div style="font-size:12px;"><span style="color:var(--muted);">Command:</span> <code style="display:block;margin-top:3px;padding:6px 8px;background:var(--panel);border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;word-break:break-all;color:#e2e8f0;">${escapeHtml(ev.command_line)}</code></div>` : ""}
+                  ${ev.file_path || ev.sha256 || ev.md5 ? `<div style="font-size:12px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;">
+                    ${ev.file_path ? `<span><strong>Path:</strong> <code style="color:var(--text);">${escapeHtml(ev.file_path)}</code></span>` : ""}
+                    ${ev.sha256 ? `<span><strong>SHA256:</strong> <code style="color:var(--text);">${escapeHtml(ev.sha256)}</code></span>` : ""}
+                    ${ev.md5 ? `<span><strong>MD5:</strong> <code style="color:var(--text);">${escapeHtml(ev.md5)}</code></span>` : ""}
+                  </div>` : ""}
+                  ${ev.rootcheck_title ? `<div style="font-size:12px;"><span style="color:var(--muted);">Rootcheck / Finding:</span> <span>${escapeHtml(ev.rootcheck_title)}</span></div>` : ""}
+                  ${ev.full_log ? `<div style="font-size:11.5px;color:var(--muted);font-family:monospace;background:var(--panel);padding:6px 8px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;word-break:break-word;">${escapeHtml(ev.full_log)}</div>` : ""}
+                  ${(mitreIds.length || groups.length) ? `<div class="row" style="gap:5px;flex-wrap:wrap;">
+                    ${mitreIds.map(id => `<span class="pill" style="font-size:10.5px;color:#fca5a5;border-color:rgba(239,68,68,0.4);">MITRE ${escapeHtml(id)}</span>`).join("")}
+                    ${groups.slice(0, 6).map(g => `<span class="pill" style="font-size:10.5px;">${escapeHtml(g)}</span>`).join("")}
+                  </div>` : ""}
+                </div>`;
+            }).join("")}
+          </div>
+        </div>`
+      : "";
+
     tabBody = `
       <div class="row" style="margin-bottom:14px;gap:12px;flex-wrap:wrap;">
         <div>
@@ -2097,8 +2151,10 @@ function renderCaseWorkspace(c) {
         <textarea id="editCaseNotes" rows="5" placeholder="Document containment actions, scope summary, and client communications..." style="width:100%;background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;">${escapeHtml(c.notes || "")}</textarea>
       </div>
 
+      ${eventSection}
+
       <div>
-        <div class="metric-label" style="margin-bottom:8px;">Linked Artifacts (${scans.length}) — click any row to inspect</div>
+        <div class="metric-label" style="margin-bottom:8px;">Scored Artifacts (${scans.length}) — click any row to inspect</div>
         ${scanRows}
       </div>`;
   } else if (activeCaseTab === "blast") {
@@ -2300,7 +2356,7 @@ function renderCaseWorkspace(c) {
     </div>
 
     <div class="case-subtabs">
-      <button class="secondary${activeCaseTab === "overview" ? " nav-active" : ""}" type="button" style="padding:6px 12px;font-size:12px;" onclick="switchCaseTab('overview')">Overview &amp; Artifacts (${scans.length})</button>
+      <button class="secondary${activeCaseTab === "overview" ? " nav-active" : ""}" type="button" style="padding:6px 12px;font-size:12px;" onclick="switchCaseTab('overview')">Overview &amp; Artifacts (${scans.length}${events.length ? ` • ${events.length} SIEM` : ""})</button>
       <button class="secondary${activeCaseTab === "blast" ? " nav-active" : ""}" type="button" style="padding:6px 12px;font-size:12px;" onclick="switchCaseTab('blast')">Blast Radius (${assets.length})</button>
       <button class="secondary${activeCaseTab === "timeline" ? " nav-active" : ""}" type="button" style="padding:6px 12px;font-size:12px;" onclick="switchCaseTab('timeline')">Timeline &amp; Metrics (${timeline.length})</button>
       <button class="secondary${activeCaseTab === "playbook" ? " nav-active" : ""}" type="button" style="padding:6px 12px;font-size:12px;" onclick="switchCaseTab('playbook')">Playbook &amp; PIR (${m.playbook_pct || 0}%)</button>
@@ -2528,6 +2584,66 @@ async function toggleCaseTask(caseId, taskId, completed) {
 
 async function deleteCaseTask(caseId, taskId) {
   const r = await fetch(`/api/cases/${caseId}/tasks/${taskId}`, { method: "DELETE" });
+  if (r.ok) {
+    const d = await r.json();
+    activeCaseData = d.case;
+    renderCaseWorkspace(d.case);
+  }
+}
+
+async function openRawEventModal(caseId, eventId) {
+  const modal = el("rawEventModal");
+  if (!modal) return;
+  const ev = (activeCaseData && Array.isArray(activeCaseData.events))
+    ? activeCaseData.events.find(e => Number(e.id) === Number(eventId))
+    : null;
+  if (el("rawEventModalTitle")) {
+    el("rawEventModalTitle").textContent = ev
+      ? `Raw Alert Evidence — Rule ${ev.rule_id || "?"} (${ev.agent_name || "unknown"})`
+      : `Raw Alert Evidence #${eventId}`;
+  }
+  if (el("rawEventModalSub")) {
+    el("rawEventModalSub").textContent = ev
+      ? `Occurrences: ${ev.occurrences || 1} • Last seen: ${ev.last_seen || "—"} • Fingerprint: ${String(ev.fingerprint || "").slice(0, 16)}…`
+      : "Original unmodified JSON preserved as case evidence.";
+  }
+  if (el("downloadRawEventLink")) {
+    el("downloadRawEventLink").href = `/api/cases/${caseId}/events/${eventId}/raw?download=1`;
+  }
+  let pretty = "";
+  try {
+    const r = await fetch(`/api/cases/${caseId}/events/${eventId}/raw`);
+    pretty = r.ok ? await r.text() : JSON.stringify({ error: `HTTP ${r.status}` }, null, 2);
+  } catch (err) {
+    pretty = ev && ev.raw_json ? ev.raw_json : String(err);
+  }
+  el("rawEventModalBody").textContent = pretty;
+  modal.classList.remove("hidden");
+  modal.style.display = "flex";
+}
+
+function closeRawEventModal() {
+  const modal = el("rawEventModal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.style.display = "none";
+}
+
+if (el("closeRawEventBtn")) el("closeRawEventBtn").onclick = closeRawEventModal;
+if (el("rawEventModal")) {
+  el("rawEventModal").onclick = e => { if (e.target === el("rawEventModal")) closeRawEventModal(); };
+}
+if (el("copyRawEventBtn")) {
+  el("copyRawEventBtn").onclick = () => {
+    const txt = el("rawEventModalBody") ? el("rawEventModalBody").textContent : "";
+    if (navigator.clipboard && txt) navigator.clipboard.writeText(txt);
+    el("copyRawEventBtn").textContent = "✓ Copied";
+    setTimeout(() => { if (el("copyRawEventBtn")) el("copyRawEventBtn").textContent = "Copy JSON"; }, 1400);
+  };
+}
+
+async function deleteCaseEvent(caseId, eventId) {
+  const r = await fetch(`/api/cases/${caseId}/events/${eventId}`, { method: "DELETE" });
   if (r.ok) {
     const d = await r.json();
     activeCaseData = d.case;

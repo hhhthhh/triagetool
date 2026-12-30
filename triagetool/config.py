@@ -43,6 +43,7 @@ def save_user_config(updates: Dict[str, Any], path: Path = USER_CONFIG_PATH) -> 
         "qemu_linux_image",
         "qemu_memory_mb",
         "qemu_timeout",
+        "wazuh_ignored_rules",
     }
     for k, v in updates.items():
         if k not in allowed_keys:
@@ -231,6 +232,22 @@ ARTIFACT_CATEGORY_WEIGHTS: Dict[str, Dict[str, float]] = {
         "semantic_ai": 0.55,
         "anomaly": 0.80,
     },
+    "command": {
+        "reputation": 0.85,
+        "authentication": 0.60,
+        "static_analysis": 0.90,
+        "behavioral": 0.95,
+        "semantic_ai": 0.65,
+        "anomaly": 0.80,
+    },
+    "file": {
+        "reputation": 0.90,
+        "authentication": 0.70,
+        "static_analysis": 0.80,
+        "behavioral": 0.85,
+        "semantic_ai": 0.50,
+        "anomaly": 0.80,
+    },
 }
 
 # Analyzer importance weights for weighted coverage calculation
@@ -262,6 +279,7 @@ ANALYZER_WEIGHTS: Dict[str, float] = {
     "sandbox_email_bundle": 1.6,
     "pcap_analysis": 1.3,
     "offline_forensics": 1.2,
+    "wazuh_siem": 1.3,
     "hybrid_analysis": 1.5,
     "hatching_triage": 1.5,
     "abuseipdb": 1.3,
@@ -341,6 +359,7 @@ class RuntimeConfig:
     qemu_linux_image: Any = _UNSET
     qemu_memory_mb: Any = _UNSET
     qemu_timeout: Any = _UNSET
+    wazuh_ignored_rules: Any = _UNSET
 
     def __post_init__(self) -> None:
         user_cfg = load_user_config()
@@ -388,6 +407,8 @@ class RuntimeConfig:
                 self.qemu_timeout = max(15, min(300, int(raw_to)))
             except ValueError:
                 self.qemu_timeout = 45
+        if self.wazuh_ignored_rules is _UNSET:
+            self.wazuh_ignored_rules = os.environ.get("WAZUH_IGNORED_RULES") or user_cfg.get("wazuh_ignored_rules") or ""
 
 
 def category_weight(artifact_type: str, category: str) -> float:

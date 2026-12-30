@@ -28,6 +28,8 @@ services:
       TRIAGETOOL_ALLOWED_ORIGINS: "${TRIAGETOOL_ALLOWED_ORIGINS:-}"
       # Optional shared token for POST /api/integrations/wazuh
       TRIAGETOOL_WAZUH_TOKEN: "${TRIAGETOOL_WAZUH_TOKEN:-}"
+      # Optional comma-separated Wazuh rule IDs to drop at ingest (e.g. 510,516)
+      WAZUH_IGNORED_RULES: "${WAZUH_IGNORED_RULES:-}"
       # Optional explicit host path for sibling sandbox bind mounts (auto-detected from /data/sandbox volume if blank)
       TRIAGETOOL_SANDBOX_HOST_TMPDIR: "${TRIAGETOOL_SANDBOX_HOST_TMPDIR:-}"
       # Optional sandbox image overrides

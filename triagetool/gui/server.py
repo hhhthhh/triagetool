@@ -149,6 +149,33 @@ def _make_handler(base_cfg: RuntimeConfig):
                 self._send_json({"cases": store.list_cases(client_id=cid)})
                 return
 
+            if path.startswith("/api/cases/") and path.endswith("/raw"):
+                parts = [p for p in path.split("/") if p]
+                if len(parts) == 6 and parts[3] == "events" and parts[2].isdigit() and parts[4].isdigit():
+                    ev = store.get_case_event(int(parts[2]), int(parts[4]))
+                    if not ev:
+                        self._send_json({"error": "Event not found"}, status=404)
+                        return
+                    try:
+                        pretty = json.dumps(json.loads(ev.get("raw_json") or "{}"), indent=2).encode("utf-8")
+                    except json.JSONDecodeError:
+                        pretty = str(ev.get("raw_json") or "{}").encode("utf-8", errors="replace")
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        if (qs.get("download") or [""])[0] in {"1", "true", "yes"}:
+                            rule_slug = re.sub(r"[^A-Za-z0-9._-]", "_", str(ev.get("rule_id") or "event"))
+                            fname = f"wazuh_case{parts[2]}_event{parts[4]}_rule{rule_slug}.json"
+                            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                        self.send_header("Content-Length", str(len(pretty)))
+                        self.end_headers()
+                        self.wfile.write(pretty)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                    return
+                self._send_json({"error": "Invalid event route"}, status=400)
+                return
+
             if path.startswith("/api/cases/") and path.endswith("/evidence.zip"):
                 from ..evidence import build_case_evidence_zip
 
@@ -399,6 +426,10 @@ def _make_handler(base_cfg: RuntimeConfig):
                         return
                     if len(parts) == 5 and parts[3] == "tasks" and parts[2].isdigit() and parts[4].isdigit():
                         c = store.delete_case_task(int(parts[2]), int(parts[4]))
+                        self._send_json({"ok": bool(c), "case": c})
+                        return
+                    if len(parts) == 5 and parts[3] == "events" and parts[2].isdigit() and parts[4].isdigit():
+                        c = store.delete_case_event(int(parts[2]), int(parts[4]))
                         self._send_json({"ok": bool(c), "case": c})
                         return
                     self._send_json({"error": "Invalid case id"}, status=400)

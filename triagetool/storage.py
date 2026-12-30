@@ -308,6 +308,44 @@ class HistoryStore:
                 )
                 conn.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS case_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        case_id INTEGER NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'wazuh',
+                        fingerprint TEXT NOT NULL,
+                        occurrences INTEGER NOT NULL DEFAULT 1,
+                        first_seen TEXT NOT NULL,
+                        last_seen TEXT NOT NULL,
+                        agent_name TEXT DEFAULT '',
+                        agent_id TEXT DEFAULT '',
+                        agent_ip TEXT DEFAULT '',
+                        rule_id TEXT DEFAULT '',
+                        rule_level INTEGER DEFAULT 0,
+                        rule_description TEXT DEFAULT '',
+                        rule_groups_json TEXT DEFAULT '[]',
+                        mitre_json TEXT DEFAULT '{}',
+                        username TEXT DEFAULT '',
+                        srcuser TEXT DEFAULT '',
+                        dstuser TEXT DEFAULT '',
+                        srcip TEXT DEFAULT '',
+                        dstip TEXT DEFAULT '',
+                        command_line TEXT DEFAULT '',
+                        file_path TEXT DEFAULT '',
+                        sha256 TEXT DEFAULT '',
+                        md5 TEXT DEFAULT '',
+                        rootcheck_title TEXT DEFAULT '',
+                        full_log TEXT DEFAULT '',
+                        parsed_json TEXT DEFAULT '{}',
+                        raw_json TEXT NOT NULL DEFAULT '{}',
+                        timeline_id INTEGER,
+                        UNIQUE(case_id, fingerprint)
+                    )
+                    """
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_case_events_cid ON case_events(case_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_case_events_fp ON case_events(case_id, fingerprint)")
+                conn.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS scan_fingerprints (
                         history_id INTEGER PRIMARY KEY,
                         sha256 TEXT NOT NULL,
@@ -784,8 +822,10 @@ class HistoryStore:
                 rows = conn.execute(
                     f"""
                     SELECT c.*,
-                           COUNT(cs.history_id) AS scan_count,
-                           COALESCE(MAX(h.risk_score), 0.0) AS max_risk
+                           COUNT(DISTINCT cs.history_id) AS scan_count,
+                           COALESCE(MAX(h.risk_score), 0.0) AS max_risk,
+                           (SELECT COUNT(*) FROM case_events ce WHERE ce.case_id = c.id) AS event_count,
+                           (SELECT COALESCE(SUM(ce.occurrences), 0) FROM case_events ce WHERE ce.case_id = c.id) AS event_occurrences
                     FROM incident_cases c
                     LEFT JOIN case_scans cs ON cs.case_id = c.id
                     LEFT JOIN scan_history h ON h.id = cs.history_id
@@ -851,6 +891,13 @@ class HistoryStore:
                         (int(case_id),),
                     ).fetchall()
                 ]
+                raw_events = conn.execute(
+                    "SELECT * FROM case_events WHERE case_id = ? ORDER BY last_seen DESC, id DESC",
+                    (int(case_id),),
+                ).fetchall()
+                case["events"] = [self._hydrate_case_event(dict(r)) for r in raw_events]
+                case["event_count"] = len(case["events"])
+                case["event_occurrences"] = sum(int(e.get("occurrences") or 1) for e in case["events"])
                 case["metrics"] = _compute_case_metrics(case)
                 return case
         except sqlite3.Error:
@@ -1327,6 +1374,161 @@ class HistoryStore:
         matches.sort(key=lambda m: m["similarity"], reverse=True)
         return matches[:limit]
 
+    def _hydrate_case_event(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        ev = dict(row)
+        try:
+            ev["rule_groups"] = json.loads(ev.pop("rule_groups_json") or "[]")
+        except json.JSONDecodeError:
+            ev["rule_groups"] = []
+        try:
+            ev["mitre"] = json.loads(ev.pop("mitre_json") or "{}")
+        except json.JSONDecodeError:
+            ev["mitre"] = {}
+        try:
+            ev["parsed"] = json.loads(ev.pop("parsed_json") or "{}")
+        except json.JSONDecodeError:
+            ev["parsed"] = {}
+        raw_str = str(ev.get("raw_json") or "{}")
+        ev["raw_size_bytes"] = len(raw_str.encode("utf-8", errors="ignore"))
+        ev["raw_url"] = f"/api/cases/{ev.get('case_id')}/events/{ev.get('id')}/raw"
+        return ev
+
+    def find_case_event_by_fingerprint(self, case_id: int, fingerprint: str) -> Optional[Dict[str, Any]]:
+        if not self._enabled or not fingerprint:
+            return None
+        try:
+            with self._connect() as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT * FROM case_events WHERE case_id = ? AND fingerprint = ?",
+                    (int(case_id), fingerprint),
+                ).fetchone()
+            return self._hydrate_case_event(dict(row)) if row else None
+        except sqlite3.Error:
+            return None
+
+    def get_case_event(self, case_id: int, event_id: int) -> Optional[Dict[str, Any]]:
+        if not self._enabled:
+            return None
+        try:
+            with self._connect() as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT * FROM case_events WHERE case_id = ? AND id = ?",
+                    (int(case_id), int(event_id)),
+                ).fetchone()
+            return self._hydrate_case_event(dict(row)) if row else None
+        except sqlite3.Error:
+            return None
+
+    def delete_case_event(self, case_id: int, event_id: int) -> Optional[Dict[str, Any]]:
+        if not self._enabled:
+            return None
+        with self._connect() as conn:
+            conn.execute("DELETE FROM case_events WHERE id = ? AND case_id = ?", (int(event_id), int(case_id)))
+            conn.execute("UPDATE incident_cases SET updated_at = ? WHERE id = ?", (int(time.time()), int(case_id)))
+        return self.get_case(case_id)
+
+    def upsert_case_event(
+        self,
+        case_id: int,
+        *,
+        fingerprint: str,
+        parsed: Dict[str, Any],
+        raw_alert: Dict[str, Any],
+        source: str = "wazuh",
+        timeline_title: str = "",
+        timeline_details: str = "",
+    ) -> tuple[Optional[Dict[str, Any]], bool]:
+        """Insert a structured SIEM telemetry event or increment occurrences if already present in this Case."""
+        if not self._enabled or not fingerprint:
+            return None, False
+        now_ts = int(time.time())
+        ev_time = str(parsed.get("timestamp") or "").strip() or _iso_now()
+        raw_str = json.dumps(raw_alert, ensure_ascii=False)[:262144]
+        with self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM incident_cases WHERE id = ?", (int(case_id),)).fetchone():
+                return None, False
+            existing = conn.execute(
+                "SELECT * FROM case_events WHERE case_id = ? AND fingerprint = ?",
+                (int(case_id), fingerprint),
+            ).fetchone()
+            if existing:
+                new_occ = int(existing["occurrences"] or 1) + 1
+                conn.execute(
+                    """
+                    UPDATE case_events
+                    SET occurrences = ?, last_seen = ?, raw_json = ?
+                    WHERE id = ?
+                    """,
+                    (new_occ, ev_time, raw_str, int(existing["id"])),
+                )
+                tl_id = existing["timeline_id"]
+                if tl_id and timeline_title:
+                    base_title = timeline_title[:160]
+                    conn.execute(
+                        "UPDATE case_timeline SET title = ?, event_time = ? WHERE id = ? AND case_id = ?",
+                        (f"{base_title} (×{new_occ})", ev_time, int(tl_id), int(case_id)),
+                    )
+                conn.execute("UPDATE incident_cases SET updated_at = ? WHERE id = ?", (now_ts, int(case_id)))
+                row = conn.execute("SELECT * FROM case_events WHERE id = ?", (int(existing["id"]),)).fetchone()
+                return (self._hydrate_case_event(dict(row)) if row else None), True
+
+            tl_id = None
+            if timeline_title:
+                cur_tl = conn.execute(
+                    "INSERT INTO case_timeline (case_id, event_time, phase, actor, title, details) VALUES (?, ?, ?, ?, ?, ?)",
+                    (int(case_id), ev_time, "detection", source, timeline_title[:180], timeline_details[:600]),
+                )
+                tl_id = int(cur_tl.lastrowid) if cur_tl.lastrowid is not None else None
+
+            cur = conn.execute(
+                """
+                INSERT INTO case_events (
+                    case_id, source, fingerprint, occurrences, first_seen, last_seen,
+                    agent_name, agent_id, agent_ip,
+                    rule_id, rule_level, rule_description, rule_groups_json, mitre_json,
+                    username, srcuser, dstuser, srcip, dstip,
+                    command_line, file_path, sha256, md5, rootcheck_title, full_log,
+                    parsed_json, raw_json, timeline_id
+                )
+                VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(case_id),
+                    source,
+                    fingerprint,
+                    ev_time,
+                    ev_time,
+                    str(parsed.get("agent_name") or ""),
+                    str(parsed.get("agent_id") or ""),
+                    str(parsed.get("agent_ip") or ""),
+                    str(parsed.get("rule_id") or ""),
+                    int(parsed.get("rule_level") or 0),
+                    str(parsed.get("rule_description") or ""),
+                    json.dumps(parsed.get("rule_groups") or []),
+                    json.dumps(parsed.get("rule_mitre") or {}),
+                    str(parsed.get("username") or ""),
+                    str(parsed.get("srcuser") or ""),
+                    str(parsed.get("dstuser") or ""),
+                    str(parsed.get("srcip") or ""),
+                    str(parsed.get("dstip") or ""),
+                    str(parsed.get("command_line") or ""),
+                    str(parsed.get("file_path") or ""),
+                    str(parsed.get("sha256") or ""),
+                    str(parsed.get("md5") or ""),
+                    str(parsed.get("rootcheck_title") or ""),
+                    str(parsed.get("full_log") or ""),
+                    json.dumps(parsed),
+                    raw_str,
+                    tl_id,
+                ),
+            )
+            conn.execute("UPDATE incident_cases SET updated_at = ? WHERE id = ?", (now_ts, int(case_id)))
+            row = conn.execute("SELECT * FROM case_events WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+            return (self._hydrate_case_event(dict(row)) if row else None), False
+
     def delete_case(self, case_id: int) -> bool:
         if not self._enabled:
             return False
@@ -1336,6 +1538,7 @@ class HistoryStore:
                 conn.execute("DELETE FROM case_assets WHERE case_id = ?", (int(case_id),))
                 conn.execute("DELETE FROM case_timeline WHERE case_id = ?", (int(case_id),))
                 conn.execute("DELETE FROM case_tasks WHERE case_id = ?", (int(case_id),))
+                conn.execute("DELETE FROM case_events WHERE case_id = ?", (int(case_id),))
                 cur = conn.execute("DELETE FROM incident_cases WHERE id = ?", (int(case_id),))
             return cur.rowcount > 0
         except sqlite3.Error:
