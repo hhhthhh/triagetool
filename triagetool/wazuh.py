@@ -263,47 +263,54 @@ def parse_wazuh_alert(alert: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _normalize_log_for_fingerprint(log: str) -> str:
-    """Strip volatile timestamps and bracketed PIDs (e.g. `unix_chkpwd[97477]`) before hashing."""
+    """Strip leading syslog/ISO timestamps and bracketed PIDs (`[12345]`) before hashing."""
     txt = _SYSLOG_TS_PREFIX_RE.sub("", str(log or "").strip())
     txt = _INLINE_ISO_TS_RE.sub("", txt)
     txt = _INLINE_SYSLOG_TS_RE.sub("", txt)
-    txt = _PID_BRACKET_RE.sub("[PID]", txt)
+    txt = _PID_BRACKET_RE.sub("", txt)
     return re.sub(r"\s+", " ", txt).strip()
 
 
 def compute_case_correlation_key(parsed: Dict[str, Any]) -> str:
-    """Build the Case correlation key: `(agent_id, primary_mitre_id)` when present, else `(agent_id, rule_id)`."""
+    """Build the Case correlation key: `{agent_id}:{first_mitre_id}`, else `{agent_id}:rule:{rule_id}`."""
     agent_key = (
-        str(parsed.get("agent_id") or "").strip().lower()
+        str(parsed.get("agent_id") or "").strip()
         or str(parsed.get("agent_name") or "unknown-agent").strip().lower()
     )
     mitre_ids = [str(m).strip().upper() for m in (parsed.get("mitre_ids") or []) if str(m).strip()]
     if mitre_ids:
-        return f"wazuh:{agent_key}:mitre:{mitre_ids[0]}"
+        return f"{agent_key}:{mitre_ids[0]}"
     rule_id = str(parsed.get("rule_id") or "unknown").strip()
-    return f"wazuh:{agent_key}:rule:{rule_id}"
+    return f"{agent_key}:rule:{rule_id}"
 
 
 def compute_alert_fingerprint(parsed: Dict[str, Any]) -> str:
-    """Compute a stable SHA-256 deduplication fingerprint excluding timestamp, alert_id, and bracketed PIDs."""
+    """Compute a normalized SHA-256 fingerprint excluding timestamp, alert.id, and bracketed PIDs.
+
+    Hashes `agent.id`, `rule.id`, `data.srcuser`, `data.dstuser`, `data.srcip`, and normalized `full_log`
+    (falling back to normalized command/file/hash/rootcheck detail only when `full_log` is empty).
+    """
     norm_log = _normalize_log_for_fingerprint(str(parsed.get("full_log") or ""))
-    norm_cmd = _PID_BRACKET_RE.sub("[PID]", str(parsed.get("command_line") or "").strip())
+    if not norm_log:
+        fallback_bits = [
+            _PID_BRACKET_RE.sub("", str(parsed.get("command_line") or "").strip()),
+            str(parsed.get("syscheck_path") or "").strip(),
+            str(parsed.get("sha256") or "").strip().lower(),
+            str(parsed.get("md5") or "").strip().lower(),
+            str(parsed.get("rootcheck_title") or "").strip(),
+            str(parsed.get("dstip") or "").strip(),
+        ]
+        norm_log = "|".join(b for b in fallback_bits if b)
     agent_ident = (
-        str(parsed.get("agent_id") or "").strip().lower()
+        str(parsed.get("agent_id") or "").strip()
         or str(parsed.get("agent_name") or "").strip().lower()
     )
     parts = [
         agent_ident,
         str(parsed.get("rule_id") or "").strip(),
-        norm_cmd,
-        str(parsed.get("syscheck_path") or "").strip(),
-        str(parsed.get("sha256") or "").strip().lower(),
-        str(parsed.get("md5") or "").strip().lower(),
-        str(parsed.get("rootcheck_title") or "").strip(),
         str(parsed.get("srcuser") or "").strip().lower(),
         str(parsed.get("dstuser") or "").strip().lower(),
         str(parsed.get("srcip") or "").strip(),
-        str(parsed.get("dstip") or "").strip(),
         norm_log[:600],
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8", errors="replace")).hexdigest()

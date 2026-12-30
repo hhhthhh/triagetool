@@ -350,11 +350,11 @@ class TestWazuhIntegration(unittest.TestCase):
             compute_alert_fingerprint(parse_wazuh_alert(auth_fail_1)),
             compute_alert_fingerprint(parse_wazuh_alert(auth_fail_2)),
         )
-        # Correlation keys: Rule 510 -> (004, rule:510), Rule 5503/5551 -> (004, mitre:T1110.001), Rule 5557 -> (004, rule:5557)
-        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(r510)), "wazuh:004:rule:510")
-        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_fail_1)), "wazuh:004:mitre:T1110.001")
-        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_multi_5551)), "wazuh:004:mitre:T1110.001")
-        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_5557_no_mitre)), "wazuh:004:rule:5557")
+        # Correlation keys: `{agent_id}:{first_mitre_id}` or `{agent_id}:rule:{rule_id}`
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(r510)), "004:rule:510")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_fail_1)), "004:T1110.001")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_multi_5551)), "004:T1110.001")
+        self.assertEqual(compute_case_correlation_key(parse_wazuh_alert(auth_5557_no_mitre)), "004:rule:5557")
 
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "corr.db"
